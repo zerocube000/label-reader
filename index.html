@@ -1,5 +1,17 @@
 <!doctype html>
-<html lang="zh-Hant-TW"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#154c40"><title>讀配料｜食品標示閱讀工具</title><link rel="stylesheet" href="style.css"><script defer src="ocr/tesseract.min.js"></script><script defer src="labels.js"></script><script defer src="app.js"></script></head>
+<html lang="zh-Hant-TW"><head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="theme-color" content="#154c40">
+    <link rel="manifest" href="./manifest.webmanifest">
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+    <title>讀配料｜食品標示閱讀工具</title>
+    <link rel="stylesheet" href="style.css">
+    <script defer src="ocr/tesseract.min.js"></script>
+    <script defer src="labels.js"></script>
+    <script defer src="app.js"></script>
+    <script defer src="./pwa.js"></script>
+</head>
 <body><header><div class="brand"><span class="logo" aria-hidden="true">▤</span>讀配料</div><nav aria-label="功能"><button data-page="scan" aria-current="page">掃描標示</button><button data-page="compare">兩包比較</button><button data-page="alerts">我的警示庫</button><button data-page="meal">我的餐盤</button></nav></header>
 <main>
 <section id="scan" class="page">
