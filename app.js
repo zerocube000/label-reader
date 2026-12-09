@@ -95,7 +95,7 @@ async function loadData() {
 function enable(){ $('confirm').disabled=!dataReady || working || !$('draft').value.trim(); }
 function invalidate(){ confirmed=''; shareText=''; $('result').hidden=true; $('actionStatus').textContent=''; enable(); }
 $('draft').oninput=()=>{ invalidate(); $('analysisStatus').textContent='文字已更新，請確認後分析。'; };
-$('demo').onclick=()=>{ $('draft').value=demo; clearImage(); invalidate(); $('analysisStatus').textContent='已載入示範標示，可以修改後分析。'; };
+$('demo').onclick=()=>{ $('draft').value=demo; clearImage(); invalidate(); $('ocrStatus').textContent='請將成分與過敏原醒語一併拍清楚。'; $('analysisStatus').textContent='已載入示範標示，可以修改後分析。'; };
 function plain(s){ return String(s||'').replace(/<\/?br\s*\/?>/gi,'\n').replace(/\r/g,'').trim(); }
 function render() {
   if(!confirmed) return;
@@ -167,32 +167,138 @@ async function copy(){
 }
 $('copy').onclick=copy;
 $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navigator.share({text:shareText});}catch(e){if(e.name!=='AbortError') await copy();} };
-let imageURL='';
-function clearImage(){ if(imageURL) URL.revokeObjectURL(imageURL); imageURL=''; $('photo').hidden=true; $('photo').removeAttribute('src'); }
-async function scan(file) {
+let imageURL='', crop={x:0,y:0,w:1,h:1}, dragStart=null, previousCrop=null;
+const cropInputs=['cropLeft','cropTop','cropWidth','cropHeight'];
+const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
+function setScanBusy(busy){
+  working=busy;
+  for(const id of ['camera','album','demo','draft','samplePhoto','resetCrop','runOCR','ocrLayout','ocrContrast',...cropInputs]) $(id).disabled=busy;
+  enable();
+}
+function clearImage(){
+  if(imageURL) URL.revokeObjectURL(imageURL);
+  imageURL=''; $('photo').hidden=true; $('photo').removeAttribute('src');
+  $('cropPreview').hidden=true; $('cropPreview').width=1; $('cropPreview').height=1;
+  $('cropControls').hidden=true; $('stage').classList.remove('editing-photo');
+  $('cropStatus').textContent=''; dragStart=null; previousCrop=null;
+  crop={x:0,y:0,w:1,h:1};
+}
+function sourceCrop(){
+  const img=$('photo'), W=img.naturalWidth, H=img.naturalHeight;
+  const x=clamp(Math.floor(crop.x*W),0,W-1), y=clamp(Math.floor(crop.y*H),0,H-1);
+  const right=clamp(Math.ceil((crop.x+crop.w)*W),x+1,W);
+  const bottom=clamp(Math.ceil((crop.y+crop.h)*H),y+1,H);
+  return {x,y,w:right-x,h:bottom-y};
+}
+function drawCrop(syncFields=true){
+  if(!imageURL || !$('photo').naturalWidth) return;
+  const cv=$('cropPreview'), ctx=cv.getContext('2d'), W=cv.width,H=cv.height;
+  ctx.clearRect(0,0,W,H); ctx.drawImage($('photo'),0,0,W,H);
+  const x=crop.x*W,y=crop.y*H,w=crop.w*W,h=crop.h*H;
+  ctx.fillStyle='rgba(0,0,0,.52)';
+  ctx.fillRect(0,0,W,y);ctx.fillRect(0,y,x,h);ctx.fillRect(x+w,y,W-x-w,h);ctx.fillRect(0,y+h,W,H-y-h);
+  ctx.strokeStyle='#fff';ctx.lineWidth=4;ctx.strokeRect(x,y,w,h);
+  ctx.strokeStyle='#145546';ctx.lineWidth=2;ctx.strokeRect(x,y,w,h);
+  if(syncFields){
+    const values=[crop.x,crop.y,crop.w,crop.h];
+    cropInputs.forEach((id,i)=>$(id).value=String(Math.round(values[i]*1000)/10));
+  }
+  const r=sourceCrop();
+  $('cropStatus').textContent='選取原圖 '+r.w+' × '+r.h+' 像素。';
+}
+function point(e){
+  const r=$('cropPreview').getBoundingClientRect();
+  return {x:clamp((e.clientX-r.left)/r.width,0,1),y:clamp((e.clientY-r.top)/r.height,0,1)};
+}
+const preview=$('cropPreview');
+preview.addEventListener('pointerdown',e=>{
+  if(working || !imageURL || dragStart || (e.pointerType==='mouse' && e.button!==0)) return;
+  e.preventDefault(); previousCrop={...crop}; dragStart={...point(e),id:e.pointerId};
+  preview.setPointerCapture(e.pointerId);
+});
+function dragCrop(e){
+  if(!dragStart || dragStart.id!==e.pointerId) return;
+  const p=point(e);
+  crop={x:Math.min(p.x,dragStart.x),y:Math.min(p.y,dragStart.y),w:Math.abs(p.x-dragStart.x),h:Math.abs(p.y-dragStart.y)};
+  drawCrop(false);
+}
+preview.addEventListener('pointermove',dragCrop);
+function finishDrag(e,cancelled){
+  if(!dragStart || dragStart.id!==e.pointerId) return;
+  if(!cancelled) dragCrop(e);
+  if(cancelled || crop.w<.01 || crop.h<.01) crop=previousCrop;
+  dragStart=null;previousCrop=null;drawCrop();
+}
+preview.addEventListener('pointerup',e=>finishDrag(e,false));
+preview.addEventListener('pointercancel',e=>finishDrag(e,true));
+preview.addEventListener('lostpointercapture',e=>finishDrag(e,true));
+for(const id of cropInputs){
+  $(id).step='any';
+  $(id).onchange=()=>{
+    if(working || !imageURL) return;
+    const values=cropInputs.map((key,i)=>$(key).value===''?[crop.x,crop.y,crop.w,crop.h][i]:Number($(key).value)/100);
+    if(values.some(v=>!Number.isFinite(v))){drawCrop();return;}
+    const x=clamp(values[0],0,.99),y=clamp(values[1],0,.99);
+    crop={x,y,w:clamp(values[2],.01,1-x),h:clamp(values[3],.01,1-y)};drawCrop();
+  };
+}
+$('resetCrop').onclick=()=>{crop={x:0,y:0,w:1,h:1};drawCrop();};
+async function scan(file){
   if(!file || working) return;
-  working=true; invalidate(); $('draft').value=''; clearImage();
-  imageURL=URL.createObjectURL(file); $('photo').src=imageURL; $('photo').hidden=false;
-  for(const id of ['camera','album','demo','draft','samplePhoto']) $(id).disabled=true;
+  setScanBusy(true); invalidate(); $('draft').value='';clearImage();
+  $('analysisStatus').textContent='請先辨識或輸入標示文字，再確認分析。';
+  $('ocrStatus').textContent='正在載入照片…';
+  try{
+    imageURL=URL.createObjectURL(file);const img=$('photo');img.src=imageURL;await img.decode();
+    if(!img.naturalWidth || !img.naturalHeight) throw Error('invalid image');
+    const ratio=Math.min(1,840/Math.max(img.naturalWidth,img.naturalHeight));
+    preview.width=Math.max(1,Math.round(img.naturalWidth*ratio));
+    preview.height=Math.max(1,Math.round(img.naturalHeight*ratio));
+    preview.hidden=false;$('cropControls').hidden=false;$('stage').classList.add('editing-photo');
+    drawCrop();$('ocrStatus').textContent='請框選文字範圍，再按「辨識選取區域」。';
+  }catch(e){clearImage();$('ocrStatus').textContent='無法讀取照片，請改選清楚的 JPG／PNG。';console.error(e);}
+  finally{setScanBusy(false);}
+}
+$('runOCR').onclick=async()=>{
+  if(working || !imageURL || dragStart) return;
+  if($('draft').value.trim() && !window.confirm('重新辨識會取代目前的校正文字，是否繼續？')) return;
+  setScanBusy(true);invalidate();
   $('ocrStatus').textContent='正在載入繁中與英文辨識資料…';
   let worker;
-  try {
-    const img=$('photo'); await img.decode();
-    const scale=Math.min(1,2600/Math.max(img.naturalWidth,img.naturalHeight));
-    const cv=document.createElement('canvas'); cv.width=Math.max(1,Math.round(img.naturalWidth*scale)); cv.height=Math.max(1,Math.round(img.naturalHeight*scale));
-    cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
+  try{
+    const r=sourceCrop(), scale=Math.min(1,3000/Math.max(r.w,r.h));
+    const cv=document.createElement('canvas');
+    cv.width=Math.max(1,Math.round(r.w*scale));cv.height=Math.max(1,Math.round(r.h*scale));
+    const ctx=cv.getContext('2d',{willReadFrequently:$('ocrContrast').checked});
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);
+    ctx.drawImage($('photo'),r.x,r.y,r.w,r.h,0,0,cv.width,cv.height);
+    if($('ocrContrast').checked){
+      const pixels=ctx.getImageData(0,0,cv.width,cv.height), d=pixels.data;
+      for(let i=0;i<d.length;i+=4){
+        const gray=.299*d[i]+.587*d[i+1]+.114*d[i+2];
+        const value=clamp((gray-128)*1.35+128,0,255);
+        d[i]=d[i+1]=d[i+2]=value;
+      }
+      ctx.putImageData(pixels,0,0);
+    }
     const path=f=>new URL('ocr/'+f,document.baseURI).href;
     worker=await Tesseract.createWorker(['chi_tra','eng'],1,{workerPath:path('worker.min.js'),workerBlobURL:false,corePath:path('tesseract-core-lstm.js'),langPath:path(''),logger:m=>{
       if(m.status==='recognizing text') $('ocrStatus').textContent='正在辨識 '+Math.round(m.progress*100)+'%';
     }});
+    await worker.setParameters({tessedit_pageseg_mode:$('ocrLayout').value});
     const result=await worker.recognize(cv);
-    $('draft').value=result.data.text.trim();
-    $('ocrStatus').textContent=$('draft').value?'已辨識，請和照片逐字核對。':'沒有讀到文字，請重拍或貼上文字。';
-  }catch{ $('ocrStatus').textContent='無法辨識這張照片。請改選清楚的 JPG／PNG、重新拍攝或貼上文字。'; }
-  finally{ if(worker) await worker.terminate().catch(()=>{}); working=false; for(const id of ['camera','album','demo','draft','samplePhoto']) $(id).disabled=false; enable(); }
-}
-for(const id of ['camera','album']) $(id).onchange=e=>{const file=e.target.files[0]; e.target.value='';scan(file);};
-$('samplePhoto').onclick=async()=>{ try {const response=await fetch('example.png'); if(!response.ok) throw Error(); await scan(await response.blob());} catch { $('ocrStatus').textContent='無法載入範例照片。';} };
+    const text=result.data.text.trim();
+    if(text){
+      $('draft').value=text;$('analysisStatus').textContent='請核對原包裝，包含裁切範圍外的過敏原醒語，再確認分析。';
+      $('ocrStatus').textContent='已辨識，請和原包裝逐字核對。可更換裁切範圍或文字排列再試。';
+    }else{
+      $('ocrStatus').textContent='沒有讀到文字，原有校正文字未變更。請調整裁切範圍、排列或重新拍攝。';
+    }
+  }catch(e){$('ocrStatus').textContent='辨識失敗，原有校正文字未變更。請重試或貼上文字。';console.error(e);}
+  finally{if(worker) await worker.terminate().catch(()=>{});setScanBusy(false);}
+};
+for(const id of ['camera','album']) $(id).onchange=e=>{const file=e.target.files[0];e.target.value='';scan(file);};
+$('samplePhoto').onclick=async()=>{try{const response=await fetch('example.png');if(!response.ok)throw Error();await scan(await response.blob());}catch{$('ocrStatus').textContent='無法載入範例照片。';}};
 function drawCompare(){
   $('slots').replaceChildren(); $('diff').replaceChildren();
   for(const key of ['A','B']){

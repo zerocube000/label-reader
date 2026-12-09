@@ -1,5 +1,5 @@
 
-const CACHE_NAME = "label-reader-v1";
+const CACHE_NAME = "label-reader-v2";
 
 // 第一階段先快取網頁基本資源。
 // 不在這裡加入 OCR 模型，以免首次安裝時快取失敗。
