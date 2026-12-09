@@ -90,7 +90,7 @@ async function loadData() {
       index.get(k).add(row);
     }
   }
-  dataReady=true; prefUI(); enable();
+  dataReady=true; prefUI(); enable(); drawCompare();
 }
 function enable(){ $('confirm').disabled=!dataReady || working || !$('draft').value.trim(); }
 function invalidate(){ confirmed=''; shareText=''; $('result').hidden=true; $('actionStatus').textContent=''; enable(); }
@@ -135,50 +135,8 @@ const candidateRecords = new Map();
 
 // 1. 比對用文字正規化
 // 不修改畫面上顯示的原始標示
-function additiveKey(value) {
-
-  return Labels.clean(value)
-
-    .replace(/\s+/g, '')
-
-    .replace(/[’‘′＇]/g, "'")
-
-    .replace(/[‐‑‒–—−]/g, '-')
-
-    // 統一 D-、L- 等化學名稱前綴
-    .replace(
-      /(^|[^a-z])([dl])-?(?=\p{Script=Han})/gu,
-      '$1$2-'
-    )
-
-    // 統一核苷酸名稱前綴
-    .replace(
-      /5'?-?(?=[鳥次])/g,
-      '5-'
-    );
-}
-
-// 2. 擷取真正的配料區塊
-// 支援「成分（台灣）：」等標示方式
-
-function extractIngredientBody(raw) {
-
-  const start = /(?:成分|配料|內容物|内容物|ingredients)\s*(?:[（(][^）)\n]{1,30}[）)])?\s*[:：]/i.exec(raw);
-
-  let body = start
-    ? raw.slice(start.index + start[0].length)
-    : raw;
-
-  // 避免把其他包裝資訊當成配料
-  body = body.split(
-    /過敏原|过敏原|過敏資訊|本(?:產|产|商)品(?:含|可能|不含|亦|生產)|本品含|本產線|本厂|本廠|營養標示|营养标示|有效日期|保存方法|保存期限|製造商|進口商|allergens?\s*:|may contain/i
-  )[0];
-
-  return {
-    body: body.trim(),
-    hasHeader: Boolean(start)
-  };
-}
+const additiveKey = Labels.additiveKey;
+const extractIngredientBody = raw => Labels.extractIngredientBody(raw,{allowBare:true});
 
 const ingredientSection =
   extractIngredientBody(confirmed);
@@ -843,7 +801,7 @@ $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navi
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
-console.info('讀配料版本：20261209-ocrfix1（PaddleOCR）');
+console.info('讀配料版本：20261209-compare1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){
@@ -1392,79 +1350,13 @@ function repairIngredientPunctuation(raw) {
   // 1. 一般食品配料詞庫
   // 此詞庫僅用於斷詞，不代表這些物質都是添加物
 
-  const commonIngredients = [
-
-    // 糖類、甜味成分
-    '砂糖', '蔗糖', '白砂糖', '葡萄糖',
-    '果糖', '麥芽糖', '乳糖', '黑糖',
-    '糖漿', '麥芽糖漿', '葡萄糖漿',
-    '果糖糖漿', '麥芽糊精', '蜂蜜',
-
-    // 穀物及澱粉
-    '麵粉', '小麥麵粉', '小麥粉',
-    '玉米粉', '米粉', '糯米粉',
-    '澱粉', '玉米澱粉', '小麥澱粉',
-    '馬鈴薯澱粉', '樹薯澱粉',
-    '修飾澱粉', '馬鈴薯', '乾馬鈴薯',
-
-    // 油脂
-    '植物油', '植物性油脂',
-    '棕櫚油', '棕油', '軟質棕油',
-    '大豆油', '葵花油', '芥花油',
-    '椰子油', '橄欖油', '奶油',
-
-    // 乳製品
-    '奶粉', '全脂奶粉', '脫脂奶粉',
-    '乳清', '乳清粉', '乳固形物',
-    '酪乳', '起司粉', '乳蛋白',
-    '鮮乳', '生乳', '煉乳',
-
-    // 蛋白質及豆類
-    '大豆', '黃豆', '黑豆',
-    '大豆蛋白', '分離大豆蛋白',
-    '大豆卵磷脂', '卵磷脂',
-    '蛋黃', '蛋白粉', '全蛋粉',
-
-    // 調味成分
-    '食鹽', '海鹽', '香料',
-    '天然香料', '調味粉', '調味料',
-    '洋蔥粉', '蒜粉', '胡椒粉',
-    '辣椒粉', '酵母抽出物',
-    '酵母萃取物', '醬油',
-
-    // 口香糖及常見加工食品配料
-    '咀嚼基劑', '口香糖基劑',
-    '阿拉伯膠', '海藻酸鈉',
-    '棕櫚蠟', '甘油', '薄荷腦',
-
-    // 其他
-    '可可粉', '可可脂',
-    '濃縮果汁', '水果粉',
-    '紅椒色素'
-  ];
+  const commonIngredients = Labels.commonIngredients;
 
 
   // 2. 添加物用途名稱
   // 這些屬於分類標題，不一定是個別物質
 
-  const categoryWords = new Set([
-    '甜味劑',
-    '抗氧化劑',
-    '防腐劑',
-    '殺菌劑',
-    '乳化劑',
-    '著色劑',
-    '調味劑',
-    '膨脹劑',
-    '品質改良劑',
-    '黏稠劑',
-    '安定劑',
-    '結著劑',
-    '保色劑',
-    '漂白劑',
-    '酸度調節劑',
-    '營養添加劑'
-  ]);
+  const categoryWords = Labels.categoryWords;
 
 
   // 3. 比對文字正規化
@@ -1535,19 +1427,7 @@ function repairIngredientPunctuation(raw) {
 // OCR 易錯片段保護詞庫
 // 僅保護斷詞邊界，不作為添加物確認依據
 
-const protectedOCRWords = [
-
-  '甲基纖維素鈉',
-  '甲基纖維素鈣',
-
-  '三丁基羥基甲苯',
-
-  '磷酸氫鈉',
-  '磷酸氫鉀',
-
-  '二氧化'
-
-];
+const protectedOCRWords = Labels.protectedOCRWords;
 
 for (const word of protectedOCRWords) {
   addWord(word);
@@ -1915,25 +1795,61 @@ finalText = repairIngredientPunctuation(finalText);
 for(const id of ['camera','album']) $(id).onchange=e=>{const file=e.target.files?.[0];e.target.value='';if(file)scan(file);};
 $('samplePhoto').onclick=async()=>{try{const response=await fetch('example.png');if(!response.ok)throw Error();await scan(await response.blob());}catch{$('ocrStatus').textContent='無法載入範例照片。';}};
 function drawCompare(){
-  $('slots').replaceChildren(); $('diff').replaceChildren();
+  $('slots').replaceChildren();$('diff').replaceChildren();
+  const comparison=Labels.compareDetailed(slots.A,slots.B,index);
+  const parsed={A:comparison.left,B:comparison.right};
   for(const key of ['A','B']){
-    const c=node('article',undefined,'card'); c.append(node('h2','商品 '+key));
-    const original=node('div',slots[key]||'尚未加入標示。','original'); original.id='slot'+key; original.tabIndex=-1; c.append(original);
-    const btn=node('button',slots[key]?'重新掃描或貼上':'掃描或貼上文字');btn.onclick=()=>{page('scan');$('draft').focus();};c.append(btn);$('slots').append(c);
-  }
-  if (!slots.A || !slots.B) { $('diff').append(node('p','加入兩份已校正的標示後，即可比較配料。')); return; }
-  const groups=Labels.compare(slots.A,slots.B);
-  ['兩包都讀到','只在商品 A 讀到','只在商品 B 讀到'].forEach((title,i)=>{
-    $('diff').append(node('h3',title)); const chips=node('div',undefined,'chips');
-    for(const word of groups[i]){
-      const btn=node('button',word);btn.onclick=()=>{
-        for(const k of ['A','B']) highlight($('slot'+k),slots[k],[word]);
-        $('slot'+(i===2?'B':'A')).focus();
-      };chips.append(btn);
+    const c=node('article',undefined,'card');c.append(node('h2','商品 '+key));
+    const info=parsed[key];
+    const original=node('div',info.section.body||'尚未擷取到配料表。','original');
+    original.id='slot'+key;original.tabIndex=-1;c.append(node('p','擷取的成分表','hint'),original);
+    if(slots[key]){
+      const raw=node('details');raw.append(node('summary','查看完整包裝原文'),node('div',slots[key],'original'));c.append(raw);
+      if(!info.section.hasHeader)c.append(node('p',info.section.reason,'hint'));
     }
-    if(!groups[i].length) chips.textContent='無'; $('diff').append(chips);
+    const btn=node('button',slots[key]?'重新掃描或貼上':'掃描或貼上文字');
+    btn.onclick=()=>{page('scan');$('draft').focus();};c.append(btn);$('slots').append(c);
+  }
+  if(!slots.A||!slots.B){$('diff').append(node('p','加入兩份已校正的標示後，即可比較配料。'));return;}
+  if(!dataReady){$('diff').append(node('p','食品詞庫尚未載入，暫不進行比較。'));return;}
+  if(!comparison.left.section.hasHeader||!comparison.right.section.hasHeader||!comparison.left.section.body||!comparison.right.section.body){
+    $('diff').append(node('p','至少一個商品沒有可定位的成分表。請核對原文，並在配料前補上「成分：」再加入比較。'));return;
+  }
+  ['兩包都讀到','只在商品 A 讀到','只在商品 B 讀到'].forEach((title,i)=>{
+    $('diff').append(node('h3',title));
+    const chips=node('div',undefined,'chips');
+    for(const entry of comparison.groups[i]){
+      const btn=node('button',entry.name);
+      btn.onclick=()=>{
+        for(const key of ['A','B']){
+          const raw=parsed[key].section.body;
+          const words=entry[key]?[...entry[key].sources]:[];
+          highlight($('slot'+key),raw,words);
+        }
+        $('slot'+(i===2?'B':'A')).focus();
+      };
+      if([entry.A,entry.B].some(e=>e?.modes.has('詞庫斷詞（請核對分隔）')))btn.title='詞庫斷詞結果，請核對原始標示';
+      chips.append(btn);
+    }
+    if(!comparison.groups[i].length)chips.textContent='無';$('diff').append(chips);
   });
-  $('diff').append(node('p','依包裝用詞比對。點選配料可回看原句。','hint'));
+  const inferred=comparison.groups.flat().filter(e=>[e.A,e.B].some(v=>v?.modes.has('詞庫斷詞（請核對分隔）')));
+  if(inferred.length){
+    const detail=node('details');detail.append(node('summary','詞庫斷詞結果（請核對分隔）'));
+    for(const e of inferred){
+      const lines=['A','B'].filter(k=>e[k]?.modes.has('詞庫斷詞（請核對分隔）')).map(k=>k+'：'+[...e[k].sources].join('、'));
+      detail.append(node('p',e.name+'｜'+lines.join('；')));
+    }
+    $('diff').append(detail);
+  }
+  for(const key of ['A','B']){
+    if(!parsed[key].unresolved.length)continue;
+    const detail=node('details');detail.open=true;
+    detail.append(node('summary','商品 '+key+' 待核對片段（不列入確定比較）'));
+    for(const item of parsed[key].unresolved)detail.append(node('p',item.text+'｜'+item.reason));
+    $('diff').append(detail);
+  }
+  $('diff').append(node('p','僅比較擷取的成分表；同一正式品名及可正規化的名稱合併。詞庫斷詞可能有誤，點選配料回看原文。「只在某包讀到」不代表另一包不含，尤其有待核對或 OCR 缺漏時。','hint'));
 }
 for(const key of ['A','B']) $('set'+key).onclick=()=>{ slots[key]=confirmed; drawCompare(); page('compare'); };
 for(const name of foodGroups){

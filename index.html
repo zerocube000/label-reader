@@ -6,11 +6,11 @@
     <link rel="manifest" href="./manifest.webmanifest">
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
     <title>讀配料｜食品標示閱讀工具</title>
-    <link rel="stylesheet" href="style.css?v=20261209-ocrfix1">
-    <script defer src="labels.js?v=20261209-ocrfix1"></script>
+    <link rel="stylesheet" href="style.css?v=20261209-compare1">
+    <script defer src="labels.js?v=20261209-compare1"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/opencc-js@1.0.5/dist/umd/full.js"></script>
-    <script defer src="app.js?v=20261209-ocrfix1"></script>
-    <script defer src="./pwa.js?v=20261209-ocrfix1"></script>
+    <script defer src="app.js?v=20261209-compare1"></script>
+    <script defer src="./pwa.js?v=20261209-compare1"></script>
 </head>
 <body><header><div class="brand"><span class="logo" aria-hidden="true">▤</span>讀配料</div><nav aria-label="功能"><button data-page="scan" aria-current="page">掃描標示</button><button data-page="compare">兩包比較</button><button data-page="alerts">我的警示庫</button><button data-page="meal">我的餐盤</button></nav></header>
 <main>
@@ -22,7 +22,7 @@
 <div class="actions"><label class="button primary">拍照<input class="file" id="camera" type="file" capture="environment" accept="image/*"></label><label class="button">從相簿選圖<input class="file" id="album" type="file" accept="image/*"></label><button class="link" id="samplePhoto">用範例照片試掃</button></div><p class="hint" id="ocrStatus" role="status">請將成分與過敏原醒語一併拍清楚。</p></article>
 <article class="card"><div class="heading"><h2>校正標示文字</h2><button class="link" id="demo">試用範例</button></div><label for="draft">配料與包裝醒語</label><textarea id="draft" rows="8" placeholder="辨識結果會出現在這裡，也可以直接貼上包裝文字。"></textarea><div class="actions"><button class="primary" id="confirm" disabled>確認並分析</button></div><p role="status" class="hint" id="analysisStatus">核對品名、括號內配料與包裝醒語。</p></article></div>
 <section id="result" hidden class="card"><h2>標示分析</h2><div id="report"></div><div class="actions"><button id="share">分享結果</button><button id="copy">複製結果</button><button id="setA">設為商品 A</button><button id="setB">設為商品 B</button></div><p class="hint" id="actionStatus" role="status"></p></section></section>
-<section class="page" id="compare" hidden><h1>兩包差在哪？</h1><p class="intro">分別掃描並確認兩份標示，再將結果設為商品 A 和 B。</p><div class="columns" id="slots"></div><div class="card" id="diff"></div></section>
+<section class="page" id="compare" hidden><h1>兩包差在哪？</h1><p class="intro">分別掃描並確認兩份標示，再將結果設為商品 A 和 B。僅比較成分表，並統一名稱、修復可可靠辨識的黏連詞。</p><div class="columns" id="slots"></div><div class="card" id="diff"></div></section>
 <section class="page" id="alerts" hidden><h1>我的警示庫</h1><p class="intro">把在意的詞加進清單。下次分析時，包裝原句中的命中詞會以黃色標記。</p><div class="columns"><article class="card"><h2>自訂關鍵詞</h2><form id="wordForm"><label for="word">新增一個成分名稱或別名</label><div class="actions"><input id="word" maxlength="60" placeholder="例如：香菜" required><button class="primary">加入</button></div></form><div id="words" class="chips"></div><p id="wordStatus" class="hint" role="status">清單保存在這個瀏覽器。</p></article><article class="card"><h2>特殊族群提醒</h2><p>選擇需要的提醒，分析時會附上命中的原句。</p><div id="builtins"></div></article></div></section>
 <section class="page" id="meal" hidden><h1>我的餐盤</h1><p class="intro">記錄整餐搭配，也可以用包裝上的每份數值換算這次的攝取量。</p><div class="columns"><article class="card"><h2>這餐吃了哪些食物？</h2><div id="groups"></div><p id="plate" role="status"></p><a href="https://www.hpa.gov.tw/3821/ebc" target="_blank" rel="noreferrer">國健署「我的餐盤」</a></article><article class="card"><h2>本次食用量</h2><label>每份糖（公克）<input type="number" min="0" step="any" id="sugar"></label><label>每份鈉（毫克）<input type="number" min="0" step="any" id="sodium"></label><label>實際吃了幾份？<input type="number" min="0" step="any" id="servings" value="1"></label><p id="intake" role="status"></p></article></div></section>
-</main><footer><span>讀配料 <small>｜20261209-ocrfix1</small></span><a href="maintain.html">修改內容與取得原始碼</a></footer></body></html>
+</main><footer><span>讀配料 <small>｜20261209-compare1</small></span><a href="maintain.html">修改內容與取得原始碼</a></footer></body></html>

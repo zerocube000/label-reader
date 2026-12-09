@@ -49,21 +49,213 @@ const Labels = (() => {
     }
     return merged;
   }
+
+  // Shared dictionary and conservative ingredient-only comparison.
+  const commonIngredients = [
+
+    // 糖類、甜味成分
+    '砂糖', '蔗糖', '白砂糖', '葡萄糖',
+    '果糖', '麥芽糖', '乳糖', '黑糖',
+    '糖漿', '麥芽糖漿', '葡萄糖漿',
+    '果糖糖漿', '麥芽糊精', '蜂蜜',
+
+    // 穀物及澱粉
+    '麵粉', '小麥麵粉', '小麥粉',
+    '玉米粉', '米粉', '糯米粉',
+    '澱粉', '玉米澱粉', '小麥澱粉',
+    '馬鈴薯澱粉', '樹薯澱粉',
+    '修飾澱粉', '馬鈴薯', '乾馬鈴薯',
+
+    // 油脂
+    '植物油', '植物性油脂',
+    '棕櫚油', '棕油', '軟質棕油',
+    '大豆油', '葵花油', '芥花油',
+    '椰子油', '橄欖油', '奶油',
+
+    // 乳製品
+    '奶粉', '全脂奶粉', '脫脂奶粉',
+    '乳清', '乳清粉', '乳固形物',
+    '酪乳', '起司粉', '乳蛋白',
+    '鮮乳', '生乳', '煉乳',
+
+    // 蛋白質及豆類
+    '大豆', '黃豆', '黑豆',
+    '大豆蛋白', '分離大豆蛋白',
+    '大豆卵磷脂', '卵磷脂',
+    '蛋黃', '蛋白粉', '全蛋粉',
+
+    // 調味成分
+    '食鹽', '海鹽', '香料',
+    '天然香料', '調味粉', '調味料',
+    '洋蔥粉', '蒜粉', '胡椒粉',
+    '辣椒粉', '酵母抽出物',
+    '酵母萃取物', '醬油',
+
+    // 口香糖及常見加工食品配料
+    '咀嚼基劑', '口香糖基劑',
+    '阿拉伯膠', '海藻酸鈉',
+    '棕櫚蠟', '甘油', '薄荷腦',
+
+    // 其他
+    '可可粉', '可可脂',
+    '濃縮果汁', '水果粉',
+    '紅椒色素'
+  ];
+  commonIngredients.push('水','飲用水','鹽','糖','雞蛋','全蛋','蛋白','牛奶','可可','咖啡','茶葉','檸檬汁','果汁','米','糙米','燕麥','雞肉','豬肉','牛肉','魚肉','芝麻','花生','杏仁','葡萄乾');
+  const categoryWords = new Set([
+    '甜味劑',
+    '抗氧化劑',
+    '防腐劑',
+    '殺菌劑',
+    '乳化劑',
+    '著色劑',
+    '調味劑',
+    '膨脹劑',
+    '品質改良劑',
+    '黏稠劑',
+    '安定劑',
+    '結著劑',
+    '保色劑',
+    '漂白劑',
+    '酸度調節劑',
+    '營養添加劑'
+  ]);
+  const protectedOCRWords = [
+
+  '甲基纖維素鈉',
+  '甲基纖維素鈣',
+
+  '三丁基羥基甲苯',
+
+  '磷酸氫鈉',
+  '磷酸氫鉀',
+
+  '二氧化'
+
+];
+  function additiveKey(value) {
+    return clean(value).replace(/[’‘′＇]/g,"'").replace(/[‐‑‒–—−]/g,'-')
+      .replace(/(^|[^a-z])([dl])-?(?=\p{Script=Han})/gu,'$1$2-')
+      .replace(/5'?-?(?=[鳥次])/g,'5-')
+      .replace(/(?<=[\p{Script=Han}])\s+(?=[\p{Script=Han}])/gu,'');
+  }
+  // Keep the original excerpt, including the original OCR spelling.
+  const startPattern=/(?:^|[\n。；;])\s*(?:成[ \t]*分|配[ \t]*料|內容物|内容物|原料|ingredients)\s*(?:[（(][^）)\n]{1,30}[）)])?\s*[:：]/i;
+  const stopPattern=/過敏原|过敏原|過敏資訊|过敏资讯|本(?:產|产|商)品(?:含|可能|亦|不含|未含|生產|生产)|本品(?:含|可能|不含)|本(?:產|产)線|本(?:廠|厂)|(?:同一|共用)(?:產線|生产线|生產線|設備|设备|廠房)|可能含有|營養標示|营养标示|營養模示|[學堂Y]養標示|營養成分(?:表|標示)|nutrition\s*facts|每\s*(?:一\s*)?份\s*量|本包[裝装]\s*含|每\s*100\s*(?:公克|克|毫升|g\b|ml\b)|(?:^|[\n、，,；;。])\s*(?:熱量|热量|蛋白[質质]|脂肪|飽和脂肪|反式脂肪|碳水化合物|糖|鈉|钠|糖醇|膳食纖維|膳食纤维)\s*[:：]?\s*(?:\d|[<＜])|(?:^|\n)\s*(?:熱量|热量|蛋白[質质]|脂肪|飽和脂肪|反式脂肪|碳水化合物|糖醇|鈉|钠|膳食纖維)\s*(?=\n|$)|請勿吞食|全素可食|苯?酮尿症患者|有效日期|有效期限|保存方法|保存期限|保存條件|消費者服務專線|消費者服務|國內負責廠商|製造商|製造廠|進口商|進口業者|原產地|原产地|淨重|净重|浄重|內容量|品名\s*[:：]|商品名稱\s*[:：]|地址\s*[:：]|電話\s*[:：]|allergens?\s*:|may contain|\bcontains\s*:/im;
+  function extractIngredientBody(raw,{allowBare=false}={}) {
+    raw=String(raw||'');
+    const start=startPattern.exec(raw);
+    if(!start&&!allowBare)return {body:'',hasHeader:false,reason:'找不到成分標題，請在配料前加上「成分：」。'};
+    const offset=start?start.index+start[0].length:0;
+    const rest=raw.slice(offset), stop=stopPattern.exec(rest);
+    // Without an explicit heading, accept only a standalone manually pasted list.
+    if(!start&&(stop||/(?:品名|廠商|地址|營養|保存|有效|原產地|淨重|讀配料)\s*[:：｜]?/.test(raw)))return {body:'',hasHeader:false,reason:'未能從完整標示定位成分表。'};
+    return {body:(stop?rest.slice(0,stop.index):rest).trim(),hasHeader:!!start,stop:stop?.[0]?.trim()||'',reason:''};
+  }
   function ingredients(raw) {
-    const start = /(?:成分|內容物|配料|ingredients)\s*[:：]/i.exec(raw);
-    const text = start ? raw.slice(start.index + start[0].length) : raw;
-    const body = text.split(/過敏原|過敏資訊|本(?:產|商)品(?:含|可能|亦|生產)|本產線|本廠|營養標示|allergens?\s*:|may contain|\bcontains\s*:/i)[0];
-    return [...new Set(body.split(/[、，,；;。()（）【】\[\]：:\n]+/u).map(s=>s.trim()).filter(Boolean))];
+    const {body}=extractIngredientBody(raw,{allowBare:true});
+    return [...new Set(body.split(/[、，,；;。．·•‧()（）【】\[\]：:\n]+/u).map(s=>s.trim()).filter(Boolean))];
   }
-  function compare(a,b) {
-    const left = new Map(ingredients(a).map(s=>[clean(s),s]));
-    const right = new Map(ingredients(b).map(s=>[clean(s),s]));
-    return [
-      [...left].filter(([k])=>right.has(k)).map(x=>x[1]),
-      [...left].filter(([k])=>!right.has(k)).map(x=>x[1]),
-      [...right].filter(([k])=>!left.has(k)).map(x=>x[1])
-    ];
+  function compareDictionary(index) {
+    const dict=new Map(), buckets=new Map();
+    function add(word,name,kind) {
+      const key=additiveKey(word);
+      if(!key)return;
+      if(!dict.has(key))dict.set(key,{key,names:new Set(),rawNames:new Set(),kind});
+      const e=dict.get(key);
+      if(kind==='official'){e.names.add(name);e.kind='official';}
+      else if(e.kind!=='official'){e.kind=kind;e.rawNames.add(name);}
+    }
+    for(const [alias,rows] of index||[])for(const row of rows){
+      if(row['中文品名'])add(alias,row['中文品名'],'official');
+    }
+    for(const word of commonIngredients)if(!dict.has(additiveKey(word)))add(word,word,'ordinary');
+    for(const word of categoryWords)if(!dict.has(additiveKey(word)))add(word,word,'category');
+    for(const word of protectedOCRWords)if(!dict.has(additiveKey(word)))add(word,word,'uncertain');
+    for(const e of dict.values()){
+      // Do not segment using very short words, English abbreviations, or punctuation-heavy aliases.
+      // Ordinary one-character ingredients remain available as whole tokens.
+      if(!/^[\p{Script=Han}a-z0-9'%-]+$/u.test(e.key)||!/\p{Script=Han}/u.test(e.key)||e.key.length<2)continue;
+      if(!buckets.has(e.key[0]))buckets.set(e.key[0],[]);
+      buckets.get(e.key[0]).push(e);
+    }
+    for(const list of buckets.values())list.sort((a,b)=>b.key.length-a.key.length);
+    return {dict,buckets};
   }
-  return {csv,clean,pattern,ranges,ingredients,compare};
+  function parseComparison(raw,dictionary){
+    const section=extractIngredientBody(raw);
+    const entries=new Map(), unresolved=[];
+    const {dict,buckets}=dictionary;
+    const addUnresolved=(text,reason)=>{if(!unresolved.some(x=>x.text===text&&x.reason===reason))unresolved.push({text,reason});};
+    const addEntry=(entry,evidence,rawToken,mode)=>{
+      if(entry.kind==='category')return;
+      if(entry.kind==='uncertain'||entry.names.size>1){
+        addUnresolved(rawToken,entry.kind==='uncertain'?'疑似 OCR 缺字或錯字':'別名對應多個正式名稱');return;
+      }
+      const name=entry.names.size===1?[...entry.names][0]:[...entry.rawNames][0]||evidence;
+      const key=additiveKey(name);
+      if(!entries.has(key))entries.set(key,{name,evidence:new Set(),sources:new Set(),modes:new Set()});
+      const item=entries.get(key);item.evidence.add(evidence);item.sources.add(rawToken);item.modes.add(mode);
+    };
+    function segment(key){
+      if(key.length>600)return null;
+      const dp=Array(key.length+1).fill(null);dp[key.length]={count:0,ways:1,parts:[]};
+      for(let p=key.length-1;p>=0;p--){
+        let best=null;
+        for(const e of buckets.get(key[p])||[]){
+          if(!key.startsWith(e.key,p))continue;
+          const tail=dp[p+e.key.length];if(!tail)continue;
+          const candidate={count:tail.count+1,ways:tail.ways,parts:[e,...tail.parts]};
+          if(!best||candidate.count<best.count)best=candidate;
+          else if(candidate.count===best.count)best.ways=Math.min(2,best.ways+candidate.ways);
+        }
+        dp[p]=best;
+      }
+      return dp[0]&&dp[0].ways===1?dp[0].parts:null;
+    }
+    const tokenList=section.body.split(/[、，,；;。．·•‧()（）【】\[\]：:\n]+/u).map(x=>x.trim()).filter(Boolean);
+    for(const token of tokenList){
+      if(/^(?:甜味劑|抗氧化劑|防腐劑|乳化劑|著色劑|調味劑|膨脹劑|品質改良劑)$/.test(token))continue;
+      if(/^(?:熱量|蛋白[質质]|脂肪|飽和脂肪|反式脂肪|碳水化合物|糖醇|鈉|钠|膳食纖維|每份|每100.*)$/.test(token)||/^(?:\d+(?:\.\d+)?\s*(?:公克|毫克|大卡|毫升|kcal|mg|g|ml)\s*)+$/i.test(token)){
+        addUnresolved(token,'疑似營養標示或數值，未納入比較');continue;
+      }
+      const key=additiveKey(token);
+      if(!key)continue;
+      const exact=dict.get(key);
+      if(exact){addEntry(exact,token,token,'完整名稱／符號正規化');continue;}
+      const parts=segment(key);
+      if(parts&&parts.length>1){
+        // A unique full segmentation may include a protected fragment; report that fragment
+        // separately rather than treating it as a different chemical.
+        for(const part of parts)addEntry(part,token,token,'詞庫斷詞（請核對分隔）');
+        continue;
+      }
+      // Never assert a shorter chemical name inside a partially recognized run.
+      let partial=false;
+      for(let k=0;k<key.length&&!partial;k++){
+        partial=(buckets.get(key[k])||[]).some(e=>e.key.length>=3&&key.startsWith(e.key,k)&&(e.kind==='official'||e.kind==='uncertain'||e.kind==='category'||e.kind==='ordinary'));
+      }
+      if(partial||key.length>24||/[\d]/.test(key)&&!/^[a-z]+\d+$/i.test(key)){
+        addUnresolved(token,'詞庫無法完整且唯一斷詞，請核對原文及標點');
+      }else{
+        // Ordinary names not in the dictionary can still be compared by literal wording.
+        addEntry({kind:'ordinary',names:new Set(),rawNames:new Set([token])},token,token,'原文詞彙（未經詞庫確認）');
+      }
+    }
+    return {section,entries,unresolved};
+  }
+  function compareDetailed(a,b,index){
+    const dictionary=compareDictionary(index);
+    const left=parseComparison(a,dictionary),right=parseComparison(b,dictionary);
+    const both=[],onlyA=[],onlyB=[];
+    for(const [key,entry] of left.entries){
+      if(right.entries.has(key))both.push({name:entry.name,A:entry,B:right.entries.get(key)});
+      else onlyA.push({name:entry.name,A:entry});
+    }
+    for(const [key,entry] of right.entries)if(!left.entries.has(key))onlyB.push({name:entry.name,B:entry});
+    return {left,right,groups:[both,onlyA,onlyB]};
+  }
+  function compare(a,b,index){return compareDetailed(a,b,index).groups.map(group=>group.map(e=>e.name));}
+  return {csv,clean,pattern,ranges,ingredients,compare,compareDetailed,extractIngredientBody,additiveKey,commonIngredients,categoryWords,protectedOCRWords};
 })();
 if (typeof module !== 'undefined') module.exports = Labels;
