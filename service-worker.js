@@ -1,130 +1,45 @@
-
-const CACHE_NAME = "label-reader-v3";
-
-// 第一階段先快取網頁基本資源。
-// 不在這裡加入 OCR 模型，以免首次安裝時快取失敗。
-const APP_SHELL = [
-  "./",
-  "./index.html",
-  "./style.css",
-  "./app.js",
-  "./labels.js",
-  "./maintain.html",
-  "./maintain.js"
-];
-
-// 安裝 Service Worker 時，快取基本網頁資源
-self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      const results = await Promise.allSettled(
-        APP_SHELL.map((url) => cache.add(url))
-      );
-
-      const failed = results
-        .map((result, index) => ({
-          result,
-          url: APP_SHELL[index]
-        }))
-        .filter((item) => item.result.status === "rejected");
-
-      if (failed.length > 0) {
-        console.warn(
-          "部分資源未能加入快取：",
-          failed.map((item) => item.url)
-        );
-      }
-    })
-  );
-
-  self.skipWaiting();
+const CACHE_NAME="label-reader-20261209-ocrfix1";
+const VERSION="20261209-ocrfix1";
+const APP_SHELL=["./","./index.html","./style.css?v="+VERSION,"./app.js?v="+VERSION,"./labels.js?v="+VERSION,"./pwa.js?v="+VERSION,"./maintain.html","./maintain.js"];
+self.addEventListener("install",event=>{
+  event.waitUntil((async()=>{
+    const cache=await caches.open(CACHE_NAME);
+    // Use the latest origin response for each versioned resource.
+    await Promise.allSettled(APP_SHELL.map(async path=>{
+      const request=new Request(new URL(path,self.location.href),{cache:"reload"});
+      const response=await fetch(request);
+      if(response.ok)await cache.put(request,response);
+    }));
+    await self.skipWaiting();
+  })());
 });
-
-// 啟用新版 Service Worker 時，清除舊版本快取
-self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
-        cacheNames
-          .filter((name) => name.startsWith("label-reader-"))
-          .filter((name) => name !== CACHE_NAME)
-          .map((name) => caches.delete(name))
-      );
-    })
-  );
-
-  self.clients.claim();
+self.addEventListener("activate",event=>{
+  event.waitUntil((async()=>{
+    for(const name of await caches.keys())if(name.startsWith("label-reader-")&&name!==CACHE_NAME)await caches.delete(name);
+    await self.clients.claim();
+  })());
 });
-
-// 處理網頁資源請求
-self.addEventListener("fetch", (event) => {
-  const request = event.request;
-
-  // 只處理 GET 請求
-  if (request.method !== "GET") {
-    return;
-  }
-
-  const url = new URL(request.url);
-
-  // 不攔截其他網域的資源
-  if (url.origin !== self.location.origin) {
-    return;
-  }
-
-  // 網頁導覽採用 Network First
-  // 網路失敗時，再使用已快取的 index.html
-  if (request.mode === "navigate") {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put("./index.html", copy);
-            });
-          }
-
-          return response;
-        })
-        .catch(async () => {
-          return (
-            await caches.match("./index.html")
-          ) || Response.error();
-        })
-    );
-
-    return;
-  }
-
-  // 程式與樣式優先更新，避免新版 HTML 配到舊版 JS。
-  if (/\.(?:js|css|html)$/.test(url.pathname)) {
-    event.respondWith(fetch(request).then(async response=>{
-      if(response.ok){const cache=await caches.open(CACHE_NAME);await cache.put(request,response.clone());}
+self.addEventListener("fetch",event=>{
+  const request=event.request,url=new URL(request.url);
+  if(request.method!=="GET"||url.origin!==self.location.origin)return;
+  if(url.pathname.endsWith("/service-worker.js"))return;
+  const networkFirst=request.mode==="navigate"||/\.(js|css|html|json|csv|txt|webmanifest)$/.test(url.pathname);
+  event.respondWith((async()=>{
+    const cache=await caches.open(CACHE_NAME);
+    if(!networkFirst){const cached=await cache.match(request);if(cached)return cached;}
+    try{
+      const response=await fetch(request,networkFirst?{cache:"no-cache"}:undefined);
+      if(response.ok)await cache.put(request,response.clone());
       return response;
-    }).catch(async()=>await caches.match(request)||Response.error()));
-    return;
-  }
-
-  // 其他同網域資源採用 Cache First
-  event.respondWith(
-    caches.match(request).then((cachedResponse) => {
-      if (cachedResponse) {
-        return cachedResponse;
+    }catch(error){
+      const cached=await cache.match(request);
+      if(cached)return cached;
+      // Only return the exact requested navigation, never index.html for JS or CSS.
+      if(request.mode==="navigate"&&(url.pathname.endsWith("/")||url.pathname.endsWith("/index.html"))){
+        const index=await cache.match(new URL("./index.html",self.location.href));
+        if(index)return index;
       }
-
-      return fetch(request).then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(request, copy);
-          });
-        }
-
-        return response;
-      });
-    })
-  );
+      return Response.error();
+    }
+  })());
 });

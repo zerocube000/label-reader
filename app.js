@@ -135,7 +135,7 @@ const candidateRecords = new Map();
 
 // 1. 比對用文字正規化
 // 不修改畫面上顯示的原始標示
-ffunction additiveKey(value) {
+function additiveKey(value) {
 
   return Labels.clean(value)
 
@@ -843,12 +843,15 @@ $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navi
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
+console.info('讀配料版本：20261209-ocrfix1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){
   working=busy;
   for(const id of ['camera','album','demo','draft','samplePhoto','resetCrop','runOCR']) $(id).disabled=busy;
-  preview.setAttribute('aria-disabled',String(busy)); enable();
+  preview.setAttribute('aria-disabled',String(busy));
+  for(const id of ['camera','album']) $(id).closest('label').classList.toggle('file-busy',busy);
+  enable();
 }
 function clearImage(){
   if(imageURL) URL.revokeObjectURL(imageURL);
@@ -906,7 +909,7 @@ preview.addEventListener('pointerdown',e=>{
   if(working || !imageURL || drag || (e.pointerType==='mouse' && e.button!==0))return;
   e.preventDefault();const p=point(e);
   drag={id:e.pointerId,p,mode:hit(p),original:{...crop}};
-  preview.setPointerCapture(e.pointerId);
+  try{preview.setPointerCapture?.(e.pointerId);}catch{}
 });
 function dragCrop(e){
   const p=point(e);
@@ -953,7 +956,14 @@ async function scan(file){
   $('analysisStatus').textContent='請先辨識或輸入標示文字，再確認分析。';
   $('ocrStatus').textContent='正在載入照片…';
   try{
-    imageURL=URL.createObjectURL(file);const img=$('photo');img.src=imageURL;await img.decode();
+    imageURL=URL.createObjectURL(file);const img=$('photo');
+    // Some mobile browsers reject decode() for an otherwise readable camera image.
+    await new Promise((resolve,reject)=>{
+      img.onload=()=>{img.onload=null;img.onerror=null;resolve();};
+      img.onerror=()=>{img.onload=null;img.onerror=null;reject(Error('image load failed'));};
+      img.src=imageURL;
+      if(img.complete&&img.naturalWidth){img.onload=null;img.onerror=null;resolve();}
+    });
     if(!img.naturalWidth||!img.naturalHeight)throw Error('invalid image');
     const ratio=Math.min(1,1200/Math.max(img.naturalWidth,img.naturalHeight));
     preview.width=Math.max(1,Math.round(img.naturalWidth*ratio));preview.height=Math.max(1,Math.round(img.naturalHeight*ratio));
@@ -1902,7 +1912,7 @@ finalText = repairIngredientPunctuation(finalText);
     if(phase==='predict'&&paddlePromise){const previous=paddlePromise;paddlePromise=null;try{const ocr=await previous;await ocr.dispose();}catch{}}
   }finally{if(cv){cv.width=1;cv.height=1;}setScanBusy(false);}
 };
-for(const id of ['camera','album']) $(id).onchange=e=>{const file=e.target.files[0];e.target.value='';scan(file);};
+for(const id of ['camera','album']) $(id).onchange=e=>{const file=e.target.files?.[0];e.target.value='';if(file)scan(file);};
 $('samplePhoto').onclick=async()=>{try{const response=await fetch('example.png');if(!response.ok)throw Error();await scan(await response.blob());}catch{$('ocrStatus').textContent='無法載入範例照片。';}};
 function drawCompare(){
   $('slots').replaceChildren(); $('diff').replaceChildren();

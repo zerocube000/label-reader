@@ -4,9 +4,10 @@ if ("serviceWorker" in navigator) {
     try {
       const registration =
         await navigator.serviceWorker.register(
-          "./service-worker.js"
+          "./service-worker.js", {updateViaCache:"none"}
         );
 
+      registration.update().catch(()=>{});
       console.log(
         "PWA Service Worker 註冊成功：",
         registration.scope
