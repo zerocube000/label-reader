@@ -128,10 +128,458 @@ function render() {
   }
   if (!messages.length) { const msg='本次文字未比對到已啟用的警示，請核對包裝。'; report.append(node('p',msg)); messages.push(msg); }
   report.append(node('h3','臺灣食品添加物對照'));
-  const records=new Map();
-  for (const token of Labels.ingredients(confirmed)) {
-    for (const row of index.get(Labels.clean(token))||[]) records.set(row,token);
+  // ===== 食品添加物進階比對開始 =====
+
+const records = new Map();
+const candidateRecords = new Map();
+
+// 1. 比對用文字正規化
+// 不修改畫面上顯示的原始標示
+ffunction additiveKey(value) {
+
+  return Labels.clean(value)
+
+    .replace(/\s+/g, '')
+
+    .replace(/[’‘′＇]/g, "'")
+
+    .replace(/[‐‑‒–—−]/g, '-')
+
+    // 統一 D-、L- 等化學名稱前綴
+    .replace(
+      /(^|[^a-z])([dl])-?(?=\p{Script=Han})/gu,
+      '$1$2-'
+    )
+
+    // 統一核苷酸名稱前綴
+    .replace(
+      /5'?-?(?=[鳥次])/g,
+      '5-'
+    );
+}
+
+// 2. 擷取真正的配料區塊
+// 支援「成分（台灣）：」等標示方式
+
+function extractIngredientBody(raw) {
+
+  const start = /(?:成分|配料|內容物|内容物|ingredients)\s*(?:[（(][^）)\n]{1,30}[）)])?\s*[:：]/i.exec(raw);
+
+  let body = start
+    ? raw.slice(start.index + start[0].length)
+    : raw;
+
+  // 避免把其他包裝資訊當成配料
+  body = body.split(
+    /過敏原|过敏原|過敏資訊|本(?:產|产|商)品(?:含|可能|不含|亦|生產)|本品含|本產線|本厂|本廠|營養標示|营养标示|有效日期|保存方法|保存期限|製造商|進口商|allergens?\s*:|may contain/i
+  )[0];
+
+  return {
+    body: body.trim(),
+    hasHeader: Boolean(start)
+  };
+}
+
+const ingredientSection =
+  extractIngredientBody(confirmed);
+
+
+// 3. 清理配料分隔符號
+
+const cleanedBody = ingredientSection.body
+
+  // OCR 常將句點或頓號辨識為圓點
+  .replace(/[·•‧]/g, '、')
+
+  .trim();
+
+const tokens = Labels.ingredients(
+  '成分：' + cleanedBody
+);
+
+
+// 4. 第一階段：原本的完整詞彙比對
+
+const unmatchedTokens = [];
+
+for (const token of tokens) {
+
+  const matched = index.get(
+    Labels.clean(token)
+  );
+
+  if (matched && matched.size) {
+
+    for (const row of matched) {
+      records.set(row, token);
+    }
+
+  } else {
+
+    unmatchedTokens.push(token);
   }
+}
+
+
+// 5. 建立進階搜尋詞彙
+
+const searchDictionary = [];
+
+for (const [alias, rows] of index.entries()) {
+
+  const normalized = additiveKey(alias);
+
+  const chineseCount = (
+    normalized.match(/\p{Script=Han}/gu) || []
+  ).length;
+
+  // 避免過短名稱造成大量誤判
+  if (chineseCount < 3) continue;
+
+  searchDictionary.push({
+    key: normalized,
+    alias,
+    rows
+  });
+}
+
+// 最長名稱優先
+searchDictionary.sort(
+  (a, b) => b.key.length - a.key.length
+);
+
+
+// 6. 第二階段：搜尋黏連的添加物名稱
+
+// 只在有辨識到配料標題時執行，
+// 避免誤把其他包裝說明中的文字當成配料。
+
+if (ingredientSection.hasHeader) {
+
+  for (const token of unmatchedTokens) {
+
+    const normalizedToken = additiveKey(token);
+
+    if (!normalizedToken) continue;
+
+    const hits = [];
+
+    for (const entry of searchDictionary) {
+
+      let position = normalizedToken.indexOf(entry.key);
+
+      while (position !== -1) {
+
+        const end = position + entry.key.length;
+
+        // 避免長名稱內的短名稱被重複命中
+        const overlaps = hits.some(hit =>
+
+          position < hit.end &&
+          end > hit.start
+
+        );
+
+        if (!overlaps) {
+
+          hits.push({
+            start: position,
+            end,
+            entry
+          });
+
+        } else {
+
+          // 相同區間可能對應多筆法規資料
+          const sameSpan = hits.find(hit =>
+            hit.start === position &&
+            hit.end === end
+          );
+
+          if (sameSpan) {
+
+            hits.push({
+              start: position,
+              end,
+              entry
+            });
+          }
+        }
+
+        position = normalizedToken.indexOf(
+          entry.key,
+          position + 1
+        );
+      }
+    }
+
+    for (const hit of hits) {
+
+      for (const row of hit.entry.rows) {
+
+        // 已完整比對的添加物不必重複提示
+        if (records.has(row)) continue;
+
+        const name = row['中文品名'];
+
+        if (!candidateRecords.has(name)) {
+
+          candidateRecords.set(name, {
+            name,
+            aliases: new Set(),
+            originals: new Set()
+          });
+        }
+
+        const candidate = candidateRecords.get(name);
+
+        candidate.aliases.add(hit.entry.alias);
+        candidate.originals.add(token);
+      }
+    }
+  }
+}
+
+// ===== OCR 缺字候選比對開始 =====
+
+// 1. 計算單字編輯差異
+
+function singleEditType(observed, expected) {
+
+  const a = [...observed];
+  const b = [...expected];
+
+  const difference = b.length - a.length;
+
+  if (Math.abs(difference) > 1) {
+    return null;
+  }
+
+  // 相同長度：判斷是否有一個錯字
+
+  if (difference === 0) {
+
+    let errors = 0;
+
+    for (let i = 0; i < a.length; i++) {
+
+      if (a[i] !== b[i]) {
+        errors++;
+      }
+
+      if (errors > 1) return null;
+    }
+
+    return errors === 1
+      ? 'OCR 可能有一個錯字'
+      : null;
+  }
+
+  // 不同長度：判斷缺字或多字
+
+  const shorter = a.length < b.length ? a : b;
+  const longer = a.length < b.length ? b : a;
+
+  let i = 0;
+  let j = 0;
+  let errors = 0;
+
+  while (i < shorter.length && j < longer.length) {
+
+    if (shorter[i] === longer[j]) {
+
+      i++;
+      j++;
+
+    } else {
+
+      errors++;
+      j++;
+
+      if (errors > 1) return null;
+    }
+  }
+
+  if (i !== shorter.length) return null;
+
+  return difference === 1
+    ? 'OCR 可能遺失一個字'
+    : 'OCR 可能多辨識一個字';
+}
+
+
+// 2. 搜尋資料庫中的候選名稱
+
+if (ingredientSection.hasHeader) {
+
+  for (const token of unmatchedTokens) {
+
+    const observed = additiveKey(token);
+
+    // 短詞過於容易誤判
+    if (!/^\p{Script=Han}{3,}$/u.test(observed)) {
+      continue;
+    }
+
+    // 已有完整的正規化名稱比對時，不再猜測
+
+    const alreadyExact =
+      [...candidateRecords.values()].some(
+        candidate =>
+          candidate.originals.has(token) &&
+          [...candidate.aliases].some(
+            alias => additiveKey(alias) === observed
+          )
+      );
+
+    if (alreadyExact) continue;
+
+    const possible = new Map();
+
+    for (const entry of searchDictionary) {
+
+      const expected = entry.key;
+
+      if (!/^\p{Script=Han}{4,}$/u.test(expected)) {
+        continue;
+      }
+
+      // 錯字比對至少要求五個字
+      // 避免三、四字名稱大量誤配
+
+      if (
+        observed.length === expected.length &&
+        observed.length < 5
+      ) {
+        continue;
+      }
+
+      // 至少具有相同的前兩字或後兩字
+
+      const samePrefix =
+        observed.slice(0, 2) === expected.slice(0, 2);
+
+      const sameSuffix =
+        observed.slice(-2) === expected.slice(-2);
+
+      if (!samePrefix && !sameSuffix) {
+        continue;
+      }
+
+      const reason =
+        singleEditType(observed, expected);
+
+      if (!reason) continue;
+
+      for (const row of entry.rows) {
+
+        const name = row['中文品名'];
+
+        // 模糊搜尋僅使用正式中文名稱
+
+        if (additiveKey(name) !== expected) {
+          continue;
+        }
+
+        if (records.has(row)) continue;
+
+        if (!possible.has(name)) {
+
+          possible.set(name, {
+            name,
+            alias: entry.alias,
+            reason
+          });
+        }
+      }
+    }
+
+
+    // 3. 候選數量太多時，代表辨識不明確
+
+    if (possible.size === 0 || possible.size > 5) {
+      continue;
+    }
+
+
+    // 4. 排除不完整的子字串誤判
+
+    // 例如：
+    // 甲基纖維素鈉
+    // 不應優先列為甲基纖維素
+
+    for (const [name, candidate] of candidateRecords) {
+
+      if (!candidate.originals.has(token)) {
+        continue;
+      }
+
+      const partial = additiveKey(name);
+
+      if (!observed.startsWith(partial)) {
+        continue;
+      }
+
+      const suffix = observed.slice(partial.length);
+
+      if (/^(鈉|鉀|鈣|鎂|銨|鋅)$/.test(suffix)) {
+
+        candidate.originals.delete(token);
+
+        if (candidate.originals.size === 0) {
+          candidateRecords.delete(name);
+        }
+      }
+    }
+
+
+    // 5. 加入新的模糊比對結果
+
+    for (const item of possible.values()) {
+
+      if (!candidateRecords.has(item.name)) {
+
+        candidateRecords.set(item.name, {
+          name: item.name,
+          aliases: new Set(),
+          originals: new Set(),
+          reasons: new Set()
+        });
+      }
+
+      const candidate =
+        candidateRecords.get(item.name);
+
+      candidate.aliases.add(item.alias);
+
+      candidate.originals.add(token);
+
+      if (!candidate.reasons) {
+        candidate.reasons = new Set();
+      }
+
+      candidate.reasons.add(item.reason);
+    }
+  }
+}
+
+// ===== OCR 缺字候選比對結束 =====
+// 7. 開發者除錯資訊
+
+console.log('配料區塊：', ingredientSection.body);
+
+console.log('配料切割結果：', tokens);
+
+console.log('完整比對結果：', [...records.keys()]);
+
+console.log(
+  '候選添加物：',
+  [...candidateRecords.values()]
+);
+
+console.log('未完整比對詞彙：', unmatchedTokens);
+
+// ===== 食品添加物進階比對結束 =====
   if (!records.size) report.append(node('p','尚未比對到完整品名或已收錄別名。可核對斷行、標點及原包裝文字。'));
   for (const [row,token] of records) {
     const detail=node('details');
@@ -155,6 +603,231 @@ function render() {
     }
     report.append(detail);
   }
+ 
+// ===== 候選添加物顯示開始 =====
+
+if (candidateRecords.size > 0) {
+
+  report.append(
+    node('h3', '疑似食品添加物（待核對）')
+  );
+
+  report.append(
+    node(
+      'p',
+      '以下為系統依照辨識文字找到的候選物質。' +
+      '可能存在標點遺失、文字黏連或缺字情況，' +
+      '請對照原始包裝確認。',
+      'hint'
+    )
+  );
+
+  const candidateNames = [];
+
+  for (const candidate of candidateRecords.values()) {
+
+    const detail = node('details');
+
+    // 取得該物質的完整官方資料
+    const officialRows = [
+      ...(index.get(Labels.clean(candidate.name)) || [])
+    ].filter(
+      row => row['中文品名'] === candidate.name
+    );
+
+    // 取得食品添加物分類
+    const categories = [
+      ...new Set(
+        officialRows
+          .map(row => row['類別'])
+          .filter(Boolean)
+      )
+    ];
+
+    // 1. 標題
+    detail.append(
+      node(
+        'summary',
+        candidate.name +
+        ' · ' +
+        (categories.join('、') || '食品添加物') +
+        '（待核對）'
+      )
+    );
+
+
+    // 2. 系統判斷依據
+    detail.append(
+      node('h3', '比對依據')
+    );
+
+    const reasons = candidate.reasons?.size
+      ? [...candidate.reasons].join('、')
+      : '文字黏連、符號差異或標點遺失';
+
+    detail.append(
+      node('p', reasons)
+    );
+
+    detail.append(
+      node(
+        'p',
+        '資料庫命中名稱：' +
+        [...candidate.aliases].join('、')
+      )
+    );
+
+
+    // 3. 原始 OCR 文字
+    detail.append(
+      node('h3', '辨識原文')
+    );
+
+    for (const original of candidate.originals) {
+
+      const quote = node('blockquote');
+
+      highlight(
+        quote,
+        original,
+        [...candidate.aliases]
+      );
+
+      detail.append(quote);
+    }
+
+
+    // 4. 白話說明
+    const descriptions =
+      aliases.get(
+        Labels.clean(candidate.name)
+      ) || [];
+
+    const notes = [
+      ...new Set(
+        descriptions
+          .map(row => row['白話說明'])
+          .filter(Boolean)
+      )
+    ];
+
+    detail.append(
+      node('h3', '這是什麼？')
+    );
+
+    if (notes.length > 0) {
+
+      for (const note of notes) {
+        detail.append(node('p', note));
+      }
+
+    } else {
+
+      detail.append(
+        node(
+          'p',
+          '目前尚無白話說明，' +
+          '可參考下方官方用途及法規資料。'
+        )
+      );
+    }
+
+
+    // 5. 添加物類別
+    if (categories.length > 0) {
+
+      detail.append(
+        node('h3', '添加物類別')
+      );
+
+      detail.append(
+        node('p', categories.join('、'))
+      );
+    }
+
+
+    // 6. 官方使用範圍及限量
+    for (const row of officialRows) {
+
+      const regulation = node('details');
+
+      regulation.append(
+        node(
+          'summary',
+          '法規資訊｜' +
+          (row['類別'] || candidate.name)
+        )
+      );
+
+      let hasRegulation = false;
+
+      for (const field of [
+        '使用食品範圍及限量',
+        '使用限制',
+        '類別說明'
+      ]) {
+
+        const value = plain(row[field]);
+
+        if (value) {
+
+          hasRegulation = true;
+
+          regulation.append(
+            node('h3', field),
+            node('p', value, 'pre')
+          );
+        }
+      }
+
+      if (hasRegulation) {
+        detail.append(regulation);
+      }
+    }
+
+
+    // 7. 資料來源
+    detail.append(
+      node('h3', '資料來源')
+    );
+
+    detail.append(
+      link('食藥署食品添加物資料集', source)
+    );
+
+    detail.append('　');
+
+    detail.append(
+      link('食品添加物相關法規', law)
+    );
+
+
+    // 8. 提醒使用者仍需要人工確認
+    detail.append(
+      node(
+        'p',
+        '上述資訊僅為候選物質的說明，' +
+        '不代表本食品確實含有此添加物，' +
+        '也無法據此判斷實際添加量或是否符合法規。',
+        'hint'
+      )
+    );
+
+    report.append(detail);
+
+    candidateNames.push(candidate.name);
+  }
+
+
+  // 9. 分享結果
+  messages.push(
+    '可能的添加物（待核對）：' +
+    candidateNames.join('、')
+  );
+}
+
+// ===== 候選添加物顯示結束 =====
+
   const sourceLine=node('p',undefined,'hint');
   sourceLine.append('資料擷取於 '+sourceDate+'。適用範圍須核對食品類別、實際用量與生效日。 ',link('食藥署開放資料',source),' · ',link('法規及生效日',law));
   report.append(sourceLine);
@@ -312,9 +985,913 @@ $('runOCR').onclick=async()=>{
     const ocr=await getPaddle();phase='predict';
     $('ocrStatus').textContent='正在辨識文字…';
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-    const [result]=await ocr.predict(cv,{textDetLimitSideLen:Math.min(1920,Math.max(cv.width,cv.height)),textDetLimitType:'max',textRecScoreThresh:0});
+    const [result]=await ocr.predict(cv,{textDetLimitSideLen:Math.min(2560,Math.max(cv.width,cv.height)),textDetLimitType:'max',textRecScoreThresh:0});
     if(!Array.isArray(result?.items))throw Error('Invalid OCR result');
-    const text=result.items.map(item=>typeof item.text==='string'?item.text.trim():'').filter(Boolean).join('\n');
+    // ===== OCR 文字版面重組開始 =====
+
+const text = (function rebuildOCRText(items) {
+
+  // 1. 基礎工具
+  const median = values => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted.length
+      ? sorted[Math.floor(sorted.length / 2)]
+      : 1;
+  };
+
+  const key = value =>
+    value.normalize('NFKC').replace(/\s+/g, '');
+
+  // 保留原始 OCR 結果，供開發時除錯
+  window.__labelOCRDebug = items;
+
+  const raw = items.filter(
+    item => typeof item.text === 'string' && item.text.trim()
+  );
+
+  const boxes = [];
+  const unplaced = [];
+
+  // 2. 取得每個文字框的座標
+  for (const item of raw) {
+
+    const text = item.text.trim();
+
+    let poly = Array.from(
+      item.poly || item.box || item.points || []
+    );
+
+    // 相容平面座標陣列
+    if (poly.length >= 8 && poly.every(Number.isFinite)) {
+      poly = Array.from(
+        { length: Math.floor(poly.length / 2) },
+        (_, i) => [poly[2 * i], poly[2 * i + 1]]
+      );
+    }
+
+    const points = poly
+      .map(p => [p?.[0] ?? p?.x, p?.[1] ?? p?.y])
+      .filter(p => p.every(Number.isFinite));
+
+    // 無座標的文字保留，不直接刪除
+    if (points.length < 2) {
+      unplaced.push(text);
+      continue;
+    }
+
+    const xs = points.map(p => p[0]);
+    const ys = points.map(p => p[1]);
+
+    const x1 = Math.min(...xs);
+    const x2 = Math.max(...xs);
+    const y1 = Math.min(...ys);
+    const y2 = Math.max(...ys);
+
+    if (x2 <= x1 || y2 <= y1) {
+      unplaced.push(text);
+      continue;
+    }
+
+    boxes.push({
+      text,
+      x1,
+      x2,
+      y1,
+      y2,
+      w: x2 - x1,
+      h: y2 - y1,
+      cy: (y1 + y2) / 2
+    });
+  }
+
+  // 如果沒有有效座標，保留原始辨識順序
+  if (!boxes.length) {
+    return raw.map(item => item.text.trim()).join('\n');
+  }
+
+  // 以文字框高度中位數作為動態判斷基準
+  const h = median(boxes.map(box => box.h));
+
+  // 3. 定義食品標示關鍵詞
+
+  const ingredient =
+    /^(?:成分|配料|內容物|内容物|ingredients)(?:[:：]|[（(])/i;
+
+  const nutrient =
+    /^(?:熱量|热量|蛋白質|蛋白质|脂肪|碳水化合物|鈉|钠)(?:$|[:：\d])/;
+
+  const nutritionHeader =
+    /^(?:營養標示|营养标示|營養成分|营养成分|nutritionfacts)/i;
+
+  const serving =
+    /^(?:每一份量|每份量|本包裝含|本包装含|每份|每100)/;
+
+  // 4. 尋找成分表與營養標示的位置
+
+  const ingredientAnchor = boxes.find(
+    box => ingredient.test(key(box.text))
+  );
+
+  const labels = boxes.filter(
+    box => nutrient.test(key(box.text))
+  );
+
+  // 找出水平位置相近的一組營養項目
+  const cluster = labels
+    .map(a =>
+      labels.filter(b => Math.abs(a.x1 - b.x1) <= 2 * h)
+    )
+    .sort((a, b) => b.length - a.length)[0] || [];
+
+  // 5. 自動判斷是否需要左右分欄
+
+  let split = null;
+  let nutritionOnRight = false;
+
+  if (ingredientAnchor && cluster.length >= 3) {
+
+    const nx = median(cluster.map(box => box.x1));
+    const ix = ingredientAnchor.x1;
+
+    const span =
+      Math.max(...boxes.map(box => box.x2)) -
+      Math.min(...boxes.map(box => box.x1));
+
+    // 確定兩個區塊在水平位置上有足夠差距
+    if (Math.abs(nx - ix) > Math.max(3 * h, 0.14 * span)) {
+
+      nutritionOnRight = nx > ix;
+
+      const rightStart = nutritionOnRight
+        ? Math.min(...cluster.map(box => box.x1))
+        : ix;
+
+      const cut = rightStart - 0.25 * h;
+
+      const left = boxes.filter(
+        box => box.x1 < cut && box.x2 <= cut + 0.5 * h
+      );
+
+      const right = boxes.filter(
+        box => box.x1 >= cut
+      );
+
+      // 確認左右文字確實存在於相近的垂直位置
+      // 避免將上下排列的標示誤判為左右兩欄
+      const overlap = left.filter(a =>
+        right.some(b => Math.abs(a.cy - b.cy) <= h)
+      );
+
+      if (overlap.length >= 2 && right.length >= 3) {
+        split = cut;
+      }
+    }
+  }
+
+  // 6. 將同一行的文字框合併
+
+  function rowsOf(group) {
+
+    const rows = [];
+
+    const sorted = [...group].sort(
+      (a, b) => a.cy - b.cy || a.x1 - b.x1
+    );
+
+    for (const box of sorted) {
+
+      const candidates = rows
+        .filter(row => {
+
+          // 判斷文字是否位於相近的垂直位置
+          const sameHeight =
+            Math.abs(row.cy - box.cy) <= 0.8 * h;
+
+          // 避免把上下兩行誤合併
+          const noOverlap = row.items.every(a => {
+
+            const overlap =
+              Math.min(a.x2, box.x2) -
+              Math.max(a.x1, box.x1);
+
+            return overlap <= 0.18 * Math.min(a.w, box.w);
+          });
+
+          return sameHeight && noOverlap;
+        })
+        .sort(
+          (a, b) =>
+            Math.abs(a.cy - box.cy) -
+            Math.abs(b.cy - box.cy)
+        );
+
+      if (candidates.length) {
+
+        const row = candidates[0];
+
+        row.items.push(box);
+        row.cy = median(row.items.map(item => item.cy));
+
+      } else {
+
+        rows.push({
+          cy: box.cy,
+          items: [box]
+        });
+      }
+    }
+
+    // 同一行依左至右排列
+    return rows
+      .sort((a, b) => a.cy - b.cy)
+      .map(row => ({
+
+        cy: row.cy,
+
+        text: row.items
+          .sort((a, b) => a.x1 - b.x1)
+          .reduce((output, box, i, array) => {
+
+            if (i === 0) return box.text;
+
+            const previous = array[i - 1];
+            const gap = box.x1 - previous.x2;
+
+            // 距離較大的文字區塊保留空格
+            const separator =
+              gap > 0.6 * h ||
+              (
+                /[A-Za-z0-9]$/.test(output) &&
+                /^[A-Za-z0-9]/.test(box.text)
+              )
+                ? ' '
+                : '';
+
+            return output + separator + box.text;
+
+          }, '')
+      }));
+  }
+
+  // 7. 定義各類食品標示的段落起點
+
+  const heading =
+    /^(?:品名|商品名稱|商品名称|成分|配料|內容物|内容物|過敏原|过敏原|有效日期|保存方法|保存期限|原產地|原产地|進口商|进口商|製造商|制造商|淨重|净重|地址|電話|电话|本(?:產|产|商)品(?:含|可能|不含|亦)|本產線|本产线)/;
+
+  // 這些段落允許將連續的換行文字重新接合
+  const proseStart =
+    /^(?:品名|商品名稱|商品名称|成分|配料|內容物|内容物|過敏原|过敏原|本(?:產|产|商)品(?:含|可能|不含|亦)|本產線|本产线)/;
+
+  // 8. 重組一般食品標示文字
+
+  function prose(group) {
+
+    const rows = rowsOf(group);
+    const output = [];
+
+    let join = false;
+    let table = false;
+    let previousY = null;
+
+    for (const row of rows) {
+
+      const k = key(row.text);
+
+      // 遇到營養標示時，保留後續的逐行排列
+      if (nutritionHeader.test(k) || serving.test(k)) {
+
+        table = true;
+        join = false;
+        output.push(row.text);
+
+      // 遇到新的食品標示段落
+      } else if (heading.test(k)) {
+
+        table = false;
+        join = proseStart.test(k);
+        output.push(row.text);
+
+      // 合併成分、品名與警語的自然換行
+      } else if (
+        !table &&
+        join &&
+        output.length &&
+        previousY !== null &&
+        row.cy - previousY <= 2.2 * h
+      ) {
+
+        const last = output.length - 1;
+
+        const separator =
+          /[A-Za-z0-9]$/.test(output[last]) &&
+          /^[A-Za-z0-9]/.test(row.text)
+            ? ' '
+            : '';
+
+        output[last] += separator + row.text;
+
+      } else {
+
+        output.push(row.text);
+
+        if (!table) join = false;
+      }
+
+      previousY = row.cy;
+    }
+
+    // 將接合後的警語及其他資訊重新分段
+    return output
+      .join('\n')
+      .replace(
+        /([^\n])(?=(?:本(?:產|产|商)品(?:含|可能含|不含|亦含)|過敏原(?:資訊|信息|警語)|过敏原(?:资讯|信息|警语)|有效日期|保存方法|保存期限|進口商|进口商|淨重|净重)[:：]?)/g,
+        '$1\n'
+      );
+  }
+
+  // 9. 營養標示保留表格的逐行結構
+
+  function table(group) {
+
+    return rowsOf(group)
+      .map(row => row.text)
+      .join('\n');
+  }
+
+  // 10. 組合最終辨識結果
+
+  let blocks;
+
+  if (split === null) {
+
+    // 單欄標示，或只有營養標示
+    blocks = [
+      !ingredientAnchor && cluster.length >= 3
+        ? table(boxes)
+        : prose(boxes)
+    ];
+
+  } else if (nutritionOnRight) {
+
+    // 成分表在左，營養標示在右
+    blocks = [
+      prose(boxes.filter(box => box.x1 < split)),
+      table(boxes.filter(box => box.x1 >= split))
+    ];
+
+  } else {
+
+    // 成分表在右，營養標示在左
+    blocks = [
+      prose(boxes.filter(box => box.x1 >= split)),
+      table(boxes.filter(box => box.x1 < split))
+    ];
+  }
+
+  // 保留無法判定座標的文字
+  if (unplaced.length) {
+    blocks.push(unplaced.join('\n'));
+  }
+
+  let finalText = blocks
+  .filter(Boolean)
+  .join('\n\n');
+
+// 自動轉換為臺灣繁體中文
+try {
+  if (window.OpenCC) {
+
+    const converter = window.OpenCC.Converter({
+      from: 'cn',
+      to: 'tw'
+    });
+
+    finalText = converter(finalText);
+
+  } else {
+    console.warn('OpenCC 尚未載入');
+  }
+
+} catch (error) {
+  console.warn('繁體中文轉換失敗', error);
+}
+// ===== 食品配料標點符號修復開始 =====
+
+function repairIngredientPunctuation(raw) {
+
+  // 1. 一般食品配料詞庫
+  // 此詞庫僅用於斷詞，不代表這些物質都是添加物
+
+  const commonIngredients = [
+
+    // 糖類、甜味成分
+    '砂糖', '蔗糖', '白砂糖', '葡萄糖',
+    '果糖', '麥芽糖', '乳糖', '黑糖',
+    '糖漿', '麥芽糖漿', '葡萄糖漿',
+    '果糖糖漿', '麥芽糊精', '蜂蜜',
+
+    // 穀物及澱粉
+    '麵粉', '小麥麵粉', '小麥粉',
+    '玉米粉', '米粉', '糯米粉',
+    '澱粉', '玉米澱粉', '小麥澱粉',
+    '馬鈴薯澱粉', '樹薯澱粉',
+    '修飾澱粉', '馬鈴薯', '乾馬鈴薯',
+
+    // 油脂
+    '植物油', '植物性油脂',
+    '棕櫚油', '棕油', '軟質棕油',
+    '大豆油', '葵花油', '芥花油',
+    '椰子油', '橄欖油', '奶油',
+
+    // 乳製品
+    '奶粉', '全脂奶粉', '脫脂奶粉',
+    '乳清', '乳清粉', '乳固形物',
+    '酪乳', '起司粉', '乳蛋白',
+    '鮮乳', '生乳', '煉乳',
+
+    // 蛋白質及豆類
+    '大豆', '黃豆', '黑豆',
+    '大豆蛋白', '分離大豆蛋白',
+    '大豆卵磷脂', '卵磷脂',
+    '蛋黃', '蛋白粉', '全蛋粉',
+
+    // 調味成分
+    '食鹽', '海鹽', '香料',
+    '天然香料', '調味粉', '調味料',
+    '洋蔥粉', '蒜粉', '胡椒粉',
+    '辣椒粉', '酵母抽出物',
+    '酵母萃取物', '醬油',
+
+    // 口香糖及常見加工食品配料
+    '咀嚼基劑', '口香糖基劑',
+    '阿拉伯膠', '海藻酸鈉',
+    '棕櫚蠟', '甘油', '薄荷腦',
+
+    // 其他
+    '可可粉', '可可脂',
+    '濃縮果汁', '水果粉',
+    '紅椒色素'
+  ];
+
+
+  // 2. 添加物用途名稱
+  // 這些屬於分類標題，不一定是個別物質
+
+  const categoryWords = new Set([
+    '甜味劑',
+    '抗氧化劑',
+    '防腐劑',
+    '殺菌劑',
+    '乳化劑',
+    '著色劑',
+    '調味劑',
+    '膨脹劑',
+    '品質改良劑',
+    '黏稠劑',
+    '安定劑',
+    '結著劑',
+    '保色劑',
+    '漂白劑',
+    '酸度調節劑',
+    '營養添加劑'
+  ]);
+
+
+  // 3. 比對文字正規化
+  // 僅用於搜尋，不改變原始文字
+
+  function wordKey(value) {
+
+    return String(value || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[‐‑‒–—−]/g, '-')
+      .replace(/[’‘′＇]/g, "'");
+  }
+
+
+  // 4. 建立共用斷詞詞庫
+
+  const dictionary = new Set();
+
+  function addWord(value, allowShort = false) {
+
+    const word = wordKey(value);
+
+    if (!word) return;
+
+    // 排除含有複雜標點的名稱
+    if (!/^[\p{Script=Han}a-z0-9'%-]+$/u.test(word)) {
+      return;
+    }
+
+    const hanCount = (
+      word.match(/\p{Script=Han}/gu) || []
+    ).length;
+
+    if (!allowShort && hanCount < 3) return;
+
+    dictionary.add(word);
+
+    // 相容 OCR 遺失 D-、L- 連字號的情況
+    // 不修改輸出的物質名稱
+
+    if (/^[dl]-/.test(word)) {
+      dictionary.add(
+        word.replace(/^([dl])-/, '$1')
+      );
+    }
+
+    // 相容 5'-、5- 或 5 等符號差異
+
+    if (/^5'?-?(?=[鳥次])/.test(word)) {
+
+      dictionary.add(
+        word.replace(/^5'?-?/, '5')
+      );
+
+      dictionary.add(
+        word.replace(/^5'?-?/, '5-')
+      );
+    }
+  }
+
+
+  // 加入一般配料
+
+  for (const word of commonIngredients) {
+    addWord(word, true);
+  }
+// OCR 易錯片段保護詞庫
+// 僅保護斷詞邊界，不作為添加物確認依據
+
+const protectedOCRWords = [
+
+  '甲基纖維素鈉',
+  '甲基纖維素鈣',
+
+  '三丁基羥基甲苯',
+
+  '磷酸氫鈉',
+  '磷酸氫鉀',
+
+  '二氧化'
+
+];
+
+for (const word of protectedOCRWords) {
+  addWord(word);
+}
+  // 加入分類標題
+
+  for (const word of categoryWords) {
+    addWord(word, true);
+  }
+
+  // 加入現有的官方添加物與別名資料庫
+
+  for (const alias of index.keys()) {
+    addWord(alias);
+  }
+
+
+  // 5. 依照第一個字建立搜尋索引
+  // 避免每次都掃描整個添加物資料庫
+
+  const buckets = new Map();
+
+  for (const word of dictionary) {
+
+    const first = word[0];
+
+    if (!buckets.has(first)) {
+      buckets.set(first, []);
+    }
+
+    buckets.get(first).push(word);
+  }
+
+  for (const list of buckets.values()) {
+
+    list.sort(
+      (a, b) => b.length - a.length
+    );
+  }
+
+
+  // 6. 記錄本次修復內容
+
+  const changes = [];
+
+
+  // 7. 動態規劃斷詞
+
+  function repairRun(original) {
+
+    const input = wordKey(original);
+
+    // 避免異常長文字造成運算負擔
+    if (
+      input.length < 4 ||
+      input.length > 2000 ||
+      input.length !== original.length
+    ) {
+      return original;
+    }
+
+    const n = input.length;
+    const dp = Array(n + 1).fill(null);
+
+    dp[n] = {
+      unknown: 0,
+      count: 0,
+      ways: 1,
+      next: n,
+      known: false
+    };
+
+    for (let i = n - 1; i >= 0; i--) {
+
+      // 預設保留無法辨識的原始字元
+
+      let best = {
+        unknown: dp[i + 1].unknown + 1,
+        count: dp[i + 1].count + 1,
+        ways: dp[i + 1].ways,
+        next: i + 1,
+        known: false
+      };
+
+      const words =
+        buckets.get(input[i]) || [];
+
+      for (const word of words) {
+
+        if (!input.startsWith(word, i)) {
+          continue;
+        }
+
+        const end = i + word.length;
+        const tail = dp[end];
+
+        if (!tail) continue;
+
+        const candidate = {
+          unknown: tail.unknown,
+          count: tail.count + 1,
+          ways: tail.ways,
+          next: end,
+          known: true
+        };
+
+        // 優先減少未知文字
+        // 其次優先保留較長的完整詞彙
+
+        const better =
+          candidate.unknown < best.unknown ||
+          (
+            candidate.unknown === best.unknown &&
+            candidate.count < best.count
+          );
+
+        const equal =
+          candidate.unknown === best.unknown &&
+          candidate.count === best.count;
+
+        if (better) {
+
+          best = candidate;
+
+        } else if (equal) {
+
+          best.ways = Math.min(
+            2,
+            best.ways + candidate.ways
+          );
+        }
+      }
+
+      dp[i] = best;
+    }
+
+
+    // 如果有多種同樣合理的斷詞方式，
+    // 就保留原文，不任意選擇。
+
+    if (dp[0].ways > 1) {
+      return original;
+    }
+
+
+    // 8. 重建斷詞結果
+
+    const parts = [];
+    let position = 0;
+
+    while (position < n) {
+
+      const entry = dp[position];
+
+      parts.push({
+        text: original.slice(
+          position,
+          entry.next
+        ),
+        known: entry.known
+      });
+
+      position = entry.next;
+    }
+
+
+    // 9. 只在合理的詞彙邊界補上頓號
+
+    let output = '';
+
+    for (let i = 0; i < parts.length; i++) {
+
+      const current = parts[i];
+      const previous = parts[i - 1];
+
+      if (i > 0) {
+
+        const bothKnown =
+          previous.known &&
+          current.known;
+
+        // 若附近有未知文字，
+        // 保守處理，避免切斷不完整的化學名稱
+
+        const previousUnknown =
+          i >= 2 &&
+          !parts[i - 2].known;
+
+        const nextUnknown =
+          i + 1 < parts.length &&
+          !parts[i + 1].known;
+
+        if (
+          bothKnown &&
+          !previousUnknown &&
+          !nextUnknown
+        ) {
+
+          if (
+            categoryWords.has(previous.text)
+          ) {
+
+            // 分類標題後使用冒號
+            // 不自行猜測原本括號的範圍
+
+            output += '：';
+
+          } else {
+
+            output += '、';
+          }
+        }
+      }
+
+      output += current.text;
+    }
+
+
+    if (output !== original) {
+
+      changes.push({
+        before: original,
+        after: output,
+        unknownCharacters: dp[0].unknown
+      });
+    }
+
+    return output;
+  }
+
+
+  // 10. 尋找配料區塊的起點
+
+  const start =
+    /(?:^|\n)\s*(?:成分|配料|內容物|内容物|ingredients)\s*(?:[（(][^）)\n]{1,30}[）)])?\s*[:：]/i
+      .exec(raw);
+
+  // 未找到明確配料標題時，不自動斷詞
+
+  if (!start) {
+    return raw;
+  }
+
+  const bodyStart =
+    start.index + start[0].length;
+
+  const remaining =
+    raw.slice(bodyStart);
+
+
+  // 11. 找出配料表的結束位置
+
+  const stop =
+    /請勿吞食|全素可食|苯?酮尿症患者|過敏原資訊|過敏原警語|本產品(?:含|不含|可能含|亦含)|營養標示|營養模示|有效日期|保存方法|保存期限|消費者服務專線|國內負責廠商|製造商|進口商|淨重/i
+      .exec(remaining);
+
+  const bodyEnd = stop
+    ? bodyStart + stop.index
+    : raw.length;
+
+
+  // 12. 僅修復配料區塊
+
+  let body = raw.slice(
+    bodyStart,
+    bodyEnd
+  );
+
+  // 保留原有逗號、括號及其他分隔符號
+  // 僅處理其中黏連的詞彙
+
+  body = body.replace(
+    /[^、，,；;。．·•‧（）()\[\]【】：:\s]+/gu,
+    repairRun
+  );
+
+
+  // 13. 將警語與其他資訊獨立分行
+
+  let suffix = raw.slice(bodyEnd);
+
+  const headings =
+    /請勿吞食|全素可食|苯?酮尿症患者|過敏原資訊|過敏原警語|本產品(?:含|不含|可能含|亦含)|消費者服務專線|保存方法|保存期限|有效日期/g;
+
+  suffix = suffix.replace(
+    headings,
+    (match, offset, sourceText) => {
+
+      if (
+        offset === 0 ||
+        sourceText[offset - 1] === '\n'
+      ) {
+        return match;
+      }
+
+      return '\n' + match;
+    }
+  );
+
+
+  // 14. 組合最終結果
+
+  const prefix = raw.slice(0, bodyStart);
+
+  const separator =
+    suffix &&
+    !body.endsWith('\n') &&
+    !suffix.startsWith('\n')
+      ? '\n'
+      : '';
+
+  const output =
+    prefix + body + separator + suffix;
+
+
+  // 15. 保留除錯資訊
+
+  window.__labelOCRPunctuation = {
+    before: raw,
+    after: output,
+    changes
+  };
+
+  console.log('配料斷詞詞庫數量：', dictionary.size);
+
+  console.log('標點修復數量：', changes.length);
+
+  console.table(changes);
+
+  return output;
+}
+
+
+// 執行配料標點修復
+
+finalText = repairIngredientPunctuation(finalText);
+
+// ===== 食品配料標點符號修復結束 =====
+  // 開發用除錯資訊，不顯示於使用者介面
+  console.log('OCR 版面分析', {
+    detectedBoxes: boxes.length,
+    unplacedBoxes: unplaced.length,
+    medianHeight: h,
+    columnSplit: split,
+    layout: split === null ? '單欄' : '雙欄'
+  });
+
+  console.log('OCR 重組結果：', finalText);
+
+  return finalText;
+
+})(result.items);
+
+// ===== OCR 文字版面重組結束 =====
     if(text){
       $('draft').value=text;$('analysisStatus').textContent='請逐字核對原包裝，包含裁切範圍外的過敏原醒語，再確認分析。';
       $('ocrStatus').textContent='辨識完成，請核對文字。';
