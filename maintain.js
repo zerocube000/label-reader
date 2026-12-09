@@ -47,7 +47,7 @@ for (const [id,headers] of [['putAlerts',fields],['putAliases',aliases]]) {
 }
 async function get(path) {const r=await fetch(path);if(!r.ok)throw Error(path);return r;}
 $('pack').onclick=async()=>{
-  $('pack').disabled=true;$('status').textContent='正在整理程式、資料和辨識模型…';
+  $('pack').disabled=true;$('status').textContent='正在整理程式與資料…';
   try{
     const files=await (await get('files.json')).json(), archive={};
     await Promise.all(files.map(async file=>{archive[file]=new Uint8Array(await (await get(file)).arrayBuffer());}));

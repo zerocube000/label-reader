@@ -1,5 +1,5 @@
 
-const CACHE_NAME = "label-reader-v2";
+const CACHE_NAME = "label-reader-v3";
 
 // 第一階段先快取網頁基本資源。
 // 不在這裡加入 OCR 模型，以免首次安裝時快取失敗。
@@ -95,6 +95,15 @@ self.addEventListener("fetch", (event) => {
         })
     );
 
+    return;
+  }
+
+  // 程式與樣式優先更新，避免新版 HTML 配到舊版 JS。
+  if (/\.(?:js|css|html)$/.test(url.pathname)) {
+    event.respondWith(fetch(request).then(async response=>{
+      if(response.ok){const cache=await caches.open(CACHE_NAME);await cache.put(request,response.clone());}
+      return response;
+    }).catch(async()=>await caches.match(request)||Response.error()));
     return;
   }
 
