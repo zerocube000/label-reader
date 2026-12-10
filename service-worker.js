@@ -1,6 +1,6 @@
-const CACHE_NAME="label-reader-20261209-compare1";
-const VERSION="20261209-compare1";
-const APP_SHELL=["./","./index.html","./style.css?v="+VERSION,"./app.js?v="+VERSION,"./labels.js?v="+VERSION,"./pwa.js?v="+VERSION,"./maintain.html","./maintain.js"];
+const CACHE_NAME="label-reader-20261210-meal1";
+const VERSION="20261210-meal1";
+const APP_SHELL=["./","./index.html","./style.css?v="+VERSION,"./app.js?v="+VERSION,"./labels.js?v="+VERSION,"./pwa.js?v="+VERSION,"./nutrition.js?v="+VERSION,"./assessment.js?v="+VERSION,"./meal.js?v="+VERSION,"./maintain.html","./maintain.js"];
 self.addEventListener("install",event=>{
   event.waitUntil((async()=>{
     const cache=await caches.open(CACHE_NAME);

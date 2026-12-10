@@ -18,6 +18,7 @@ try {
 } catch { /* Private browsing can restrict storage. */ }
 let rules = [], aliases = new Map(), index = new Map(), confirmed = '', shareText = '', dataReady = false, working = false;
 let sourceDate = '';
+let mealScanKind=null;
 const slots = {A:'', B:''};
 function persist() {
   try { localStorage.setItem(storeKey, JSON.stringify(prefs)); }
@@ -31,7 +32,7 @@ function page(id) {
   }
   window.scrollTo(0,0);
 }
-document.querySelectorAll('[data-page]').forEach(btn => btn.onclick = ()=> page(btn.dataset.page));
+document.querySelectorAll('[data-page]').forEach(btn => btn.onclick = ()=> {if(working&&mealScanKind)return;if(mealScanKind){mealScanKind=null;updateMealScanMode();invalidate();}page(btn.dataset.page);});
 function link(label,url) {
   const el = node('a',label);
   try { const parsed = new URL(url); if (parsed.protocol === 'https:') el.href = parsed.href; } catch {}
@@ -90,9 +91,9 @@ async function loadData() {
       index.get(k).add(row);
     }
   }
-  dataReady=true; prefUI(); enable(); drawCompare();
+  dataReady=true; prefUI(); enable(); drawCompare(); Meal.refresh();
 }
-function enable(){ $('confirm').disabled=!dataReady || working || !$('draft').value.trim(); }
+function enable(){ $('confirm').disabled=!dataReady || working || !!mealScanKind || !$('draft').value.trim(); $('mealScanSave').disabled=working||!dataReady||!mealScanKind||!$('draft').value.trim(); }
 function invalidate(){ confirmed=''; shareText=''; $('result').hidden=true; $('actionStatus').textContent=''; enable(); }
 $('draft').oninput=()=>{ invalidate(); $('analysisStatus').textContent='文字已更新，請確認後分析。'; };
 $('demo').onclick=()=>{ $('draft').value=demo; clearImage(); invalidate(); $('ocrStatus').textContent='請將成分與過敏原醒語一併拍清楚。'; $('analysisStatus').textContent='已載入示範標示，可以修改後分析。'; };
@@ -791,7 +792,7 @@ if (candidateRecords.size > 0) {
   report.append(sourceLine);
   shareText='讀配料｜已確認標示\n'+confirmed+'\n\n'+messages.join('\n\n')+'\n\n添加物對照：'+([...new Set([...records.keys()].map(r=>r['中文品名']))].join('、')||'未比對到')+'\n'+law;
 }
-$('confirm').onclick=()=>{confirmed=$('draft').value.trim(); if(!confirmed)return; render(); $('result').hidden=false; $('result').scrollIntoView({behavior:'smooth'});};
+$('confirm').onclick=()=>{if(mealScanKind)return;confirmed=$('draft').value.trim(); if(!confirmed)return; render(); $('result').hidden=false; $('result').scrollIntoView({behavior:'smooth'});};
 async function copy(){
   try { await navigator.clipboard.writeText(shareText); $('actionStatus').textContent='結果已複製。'; }
   catch { window.prompt('請複製以下結果',shareText); }
@@ -801,7 +802,7 @@ $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navi
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
-console.info('讀配料版本：20261209-compare1（PaddleOCR）');
+console.info('讀配料版本：20261210-meal1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){
@@ -1076,7 +1077,7 @@ const text = (function rebuildOCRText(items) {
   let split = null;
   let nutritionOnRight = false;
 
-  if (ingredientAnchor && cluster.length >= 3) {
+  if (mealScanKind!=='nutrition' && ingredientAnchor && cluster.length >= 3) {
 
     const nx = median(cluster.map(box => box.x1));
     const ix = ingredientAnchor.x1;
@@ -1133,7 +1134,7 @@ const text = (function rebuildOCRText(items) {
 
           // 判斷文字是否位於相近的垂直位置
           const sameHeight =
-            Math.abs(row.cy - box.cy) <= 0.8 * h;
+            Math.abs(row.cy - box.cy) <= (mealScanKind==='nutrition' ? 0.45 : 0.8) * h;
 
           // 避免把上下兩行誤合併
           const noOverlap = row.items.every(a => {
@@ -1290,7 +1291,9 @@ const text = (function rebuildOCRText(items) {
 
   let blocks;
 
-  if (split === null) {
+  if (mealScanKind==='nutrition') {
+    blocks=[table(boxes)];
+  } else if (split === null) {
 
     // 單欄標示，或只有營養標示
     blocks = [
@@ -1763,7 +1766,7 @@ for (const word of protectedOCRWords) {
 
 // 執行配料標點修復
 
-finalText = repairIngredientPunctuation(finalText);
+if(mealScanKind!=='nutrition') finalText = repairIngredientPunctuation(finalText);
 
 // ===== 食品配料標點符號修復結束 =====
   // 開發用除錯資訊，不顯示於使用者介面
@@ -1783,7 +1786,7 @@ finalText = repairIngredientPunctuation(finalText);
 
 // ===== OCR 文字版面重組結束 =====
     if(text){
-      $('draft').value=text;$('analysisStatus').textContent='請逐字核對原包裝，包含裁切範圍外的過敏原醒語，再確認分析。';
+      $('draft').value=text;$('analysisStatus').textContent=mealScanKind==='nutrition'?'請核對營養項目、欄位、數值、小數點及單位，再收錄。':'請逐字核對原包裝，包含裁切範圍外的過敏原警語，再確認分析。';
       $('ocrStatus').textContent='辨識完成，請核對文字。';
     }else $('ocrStatus').textContent='未讀到文字，原有文字未變更。請調整裁切範圍或重拍。';
   }catch(e){
@@ -1852,20 +1855,29 @@ function drawCompare(){
   $('diff').append(node('p','僅比較擷取的成分表；同一正式品名及可正規化的名稱合併。詞庫斷詞可能有誤，點選配料回看原文。「只在某包讀到」不代表另一包不含，尤其有待核對或 OCR 缺漏時。','hint'));
 }
 for(const key of ['A','B']) $('set'+key).onclick=()=>{ slots[key]=confirmed; drawCompare(); page('compare'); };
-for(const name of foodGroups){
-  const label=node('label',undefined,'check'),check=node('input');check.type='checkbox';check.value=name;label.append(check,name);$('groups').append(label);
+function updateMealScanMode(){
+  $('mealScanBanner').hidden=!mealScanKind;
+  $('mealScanSave').hidden=!mealScanKind;$('confirm').hidden=!!mealScanKind;
+  $('demo').hidden=!!mealScanKind;$('samplePhoto').hidden=!!mealScanKind;
+  $('mealScanMessage').textContent=mealScanKind==='nutrition'?'餐盤第2步：只拍營養標示，保留完整表格與單位。':'餐盤第1步：拍攝成分表及過敏原警語。';
+  $('cropHint').textContent=mealScanKind==='nutrition'?'拖曳框線，只保留完整營養標示、份量與欄位標題。':'拖曳四角或邊線調整範圍，請保留完整成分與過敏原警語。';
+  enable();
 }
-function plate(){
-  const selected=[...$('groups').querySelectorAll('input:checked')].map(e=>e.value);
-  $('plate').textContent=selected.length?'本餐已記錄 '+selected.length+' 類：'+selected.join('、')+'。份量可對照「我的餐盤」。':'勾選這餐實際吃到的食物類別。';
+function startMealScan(kind){
+  if(working)return;
+  mealScanKind=kind;clearImage();$('draft').value='';invalidate();updateMealScanMode();
+  $('ocrStatus').textContent='請拍照、選擇相簿照片，或貼上已核對的標示文字。';
+  $('analysisStatus').textContent='核對後按「收錄至我的餐盤」。';
+  page('scan');
 }
-function intake(){
-  const labels=[['sugar','糖','公克'],['sodium','鈉','毫克']];
-  if (['sugar','sodium','servings'].some(id=>!$(id).validity.valid)) { $('intake').textContent='請輸入有效的非負數值。';return; }
-  const items=labels.filter(([id])=>$(id).value!=='');
-  $('intake').textContent=items.length && $('servings').value!==''?'本次攝取量：'+items.map(([id,label,unit])=>label+' '+Number(($(id).valueAsNumber*$('servings').valueAsNumber).toFixed(2))+' '+unit).join('、'):'請依營養標示填入每份糖或每份鈉，並填寫食用份數。';
-}
-$('groups').onchange=plate; for(const id of ['sugar','sodium','servings']) $(id).oninput=intake;
-drawCompare(); plate(); intake(); prefUI();
+$('mealScanSave').onclick=()=>{
+  if(working||!dataReady||!mealScanKind||!$('draft').value.trim())return;
+  if(!window.confirm('已對照原包裝核對本次文字？營養數值仍須在餐盤中逐項確認。'))return;
+  const error=Meal.accept(mealScanKind,$('draft').value.trim());
+  if(error){$('analysisStatus').textContent=error;return;}
+  mealScanKind=null;clearImage();$('draft').value='';invalidate();updateMealScanMode();page('meal');
+};
+$('mealScanCancel').onclick=()=>{if(working)return;mealScanKind=null;clearImage();$('draft').value='';invalidate();updateMealScanMode();page('meal');};
+Meal.mount({startScan:startMealScan,index:()=>index,aliases:()=>aliases,rules:()=>rules,prefs:()=>prefs,ready:()=>dataReady,foodGroups});
+drawCompare();prefUI();updateMealScanMode();
 loadData().catch(()=>{$('analysisStatus').textContent='資料檔未能載入，請從網站網址開啟或重新整理。';});
-
