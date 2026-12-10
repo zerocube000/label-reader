@@ -1,6 +1,6 @@
-const CACHE_NAME="label-reader-20261210-home1";
-const VERSION="20261210-home1";
-const APP_SHELL=["./","./index.html","./style.css?v="+VERSION,"./app.js?v="+VERSION,"./labels.js?v="+VERSION,"./pwa.js?v="+VERSION,"./nutrition.js?v="+VERSION,"./assessment.js?v="+VERSION,"./meal.js?v="+VERSION,"./maintain.html","./maintain.js"];
+const CACHE_NAME="label-reader-20261210-compare2";
+const VERSION="20261210-compare2";
+const APP_SHELL=["./","./index.html","./style.css?v="+VERSION,"./app.js?v="+VERSION,"./labels.js?v="+VERSION,"./pwa.js?v="+VERSION,"./nutrition.js?v="+VERSION,"./assessment.js?v="+VERSION,"./meal.js?v="+VERSION,"./manifest.webmanifest?v="+VERSION,"./icons/brand-orange.svg","./icons/brand-orange-192.png","./icons/brand-orange-512.png","./icons/brand-orange-maskable-512.png","./icons/apple-touch-orange-180.png"];
 self.addEventListener("install",event=>{
   event.waitUntil((async()=>{
     const cache=await caches.open(CACHE_NAME);
