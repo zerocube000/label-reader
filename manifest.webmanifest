@@ -1,4 +1,3 @@
-
 {
   "id": "./",
   "name": "讀配料 Label Reader",
@@ -9,8 +8,8 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#ffffff",
-  "theme_color": "#ffffff",
+  "background_color": "#fffbf5",
+  "theme_color": "#ffab24",
   "icons": [
     {
       "src": "./icons/icon-192.png",

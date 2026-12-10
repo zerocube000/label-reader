@@ -134,7 +134,7 @@ const Meal=(()=>{
    ctx=options;
    $('mealScanIngredient').onclick=()=>ctx.startScan('ingredient');
    $('mealScanNutrition').onclick=()=>ctx.startScan('nutrition');
-   $('mealReset').onclick=()=>{if(!window.confirm('清除本次商品的成分與營養資料？'))return;ingredient='';nutritionRaw='';draft=null;verified=null;$('mealAmount').value='';$('mealBasis').value='';$('mealCategory').value='';for(const n of $('mealGroups').querySelectorAll('input'))n.checked=false;renderNutrition();invalidateResult();status();};
+   $('mealReset').onclick=()=>{if(!window.confirm('清除本次商品的成分與營養資料？'))return;ctx.cancelScan();ingredient='';nutritionRaw='';draft=null;verified=null;$('mealAmount').value='';$('mealBasis').value='';$('mealCategory').value='';for(const n of $('mealGroups').querySelectorAll('input'))n.checked=false;renderNutrition();invalidateResult();status();};
    for(const name of ctx.foodGroups){const n=el('input');n.type='checkbox';n.value=name;const l=el('label',undefined,'check');l.append(n,name);$('mealGroups').append(l);}
    for(const id of ['mealAmount','mealBasis','mealCategory','mealGroups'])$(id).addEventListener('input',invalidateResult);
    $('mealEvaluate').onclick=evaluate;status();
