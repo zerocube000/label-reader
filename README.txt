@@ -31,5 +31,3 @@ OCR 初始化：保留固定 PaddleOCR.js 0.4.2 與 PP-OCRv5。SDK 匯入先使�
 模型同源中繼：Cloudflare Worker 的 /ocr-assets/v5/det.tar 與 rec.tar 對應官方 PP-OCRv5 ONNX tar，固定路徑、僅 GET/HEAD，串流回傳並嘗試使用邊緣與瀏覽器 HTTP 快取7天。原始照片不傳送。若同源模型失敗，嘗試原始 SDK 模型來源；WASM 與 SDK 仍依原始來源，非完整離線自託管。Cloudflare 部署及上游連線尚需確認。
 
 模型本地部署：wrangler build.command 執行 node scripts/prepare-ocr.mjs，從 PaddlePaddle 官方 Hugging Face pinned revisions 取得 ONNX/YAML、驗證權重 SHA-256 及 model_name、封裝為未壓縮 USTAR；失敗時使用 pinned TAR 鏡像且檢查整檔與內部權重雜湊。兩檔部署為 /ocr-assets/v5/det.tar 與 rec.tar；任何驗證失敗均阻止建置。執行時不再轉送外部模型，首次載入由本站下載，HTTP cache max-age 7天。SDK、OpenCC、WASM 仍使用原 CDN，非完全離線自託管。若本機測試請先 node scripts/prepare-ocr.mjs。
-
-彩色包裝 OCR：自動抽樣偵測紅／橘字與金黃色背景，使用 G−0.65R 色彩通道與2–98百分位對比拉伸，不二值化。只在判定為紅字黃底時降低文字偵測像素門檻至0.25、文字框門檻至0.50；辨識分數門檻維持0，仍須人工核對。小裁切圖最多放大2倍、目標長邊1400，維持原Android/iOS像素上限。可勾選使用原圖辨識關閉增強及放大；不進行自動多次推論，避免記憶體增加。除錯記錄色彩類型、比例、縮放及辨識分數摘要。尚未完成手機實際OCR比對。
