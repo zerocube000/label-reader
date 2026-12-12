@@ -1,3 +1,5 @@
 ocr-relay.mjs
 wrangler.jsonc
 .git/**
+scripts/**
+ocr-assets/**/*.tmp

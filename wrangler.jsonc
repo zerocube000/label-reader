@@ -3,11 +3,11 @@
   "compatibility_date": "2026-12-08",
   "assets": {
     "directory": ".",
-    "binding": "ASSETS",
-    "run_worker_first": [
-      "/ocr-assets/*"
-    ]
+    "binding": "ASSETS"
   },
   "previews": {},
-  "main": "ocr-relay.mjs"
+  "main": "ocr-relay.mjs",
+  "build": {
+    "command": "node scripts/prepare-ocr.mjs"
+  }
 }

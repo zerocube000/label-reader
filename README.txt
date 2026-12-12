@@ -29,3 +29,5 @@ iOS 穩定性：辨識長邊2200、最大300萬像素，檢測長邊1600、WASM�
 OCR 初始化：保留固定 PaddleOCR.js 0.4.2 與 PP-OCRv5。SDK 匯入先使用 jsDelivr，失敗時嘗試 esm.sh 同版本。模型 auto 初始化失敗時嘗試 WASM 單執行緒、單批次；iOS 保留既有 WASM 模式。若兩種初始化均失敗，下次明確重試優先另一 SDK 來源。除錯紀錄增至24筆，區分圖片前處理、SDK 匯入、模型初始化、辨識與後處理，僅保存分類及已知錯誤片段，不保存任意錯誤內容或 URL。備援 CDN 及手機實機連線仍需驗證。
 
 模型同源中繼：Cloudflare Worker 的 /ocr-assets/v5/det.tar 與 rec.tar 對應官方 PP-OCRv5 ONNX tar，固定路徑、僅 GET/HEAD，串流回傳並嘗試使用邊緣與瀏覽器 HTTP 快取7天。原始照片不傳送。若同源模型失敗，嘗試原始 SDK 模型來源；WASM 與 SDK 仍依原始來源，非完整離線自託管。Cloudflare 部署及上游連線尚需確認。
+
+模型本地部署：wrangler build.command 執行 node scripts/prepare-ocr.mjs，從 PaddlePaddle 官方 Hugging Face pinned revisions 取得 ONNX/YAML、驗證權重 SHA-256 及 model_name、封裝為未壓縮 USTAR；失敗時使用 pinned TAR 鏡像且檢查整檔與內部權重雜湊。兩檔部署為 /ocr-assets/v5/det.tar 與 rec.tar；任何驗證失敗均阻止建置。執行時不再轉送外部模型，首次載入由本站下載，HTTP cache max-age 7天。SDK、OpenCC、WASM 仍使用原 CDN，非完全離線自託管。若本機測試請先 node scripts/prepare-ocr.mjs。
