@@ -117,10 +117,10 @@ const Meal=(()=>{
    }
    if(parsed.unresolved.length){target.append(el('h3','待核對配料'));for(const item of parsed.unresolved)target.append(el('p',item.text+'｜'+item.reason,'meal-warning'));}
    target.append(el('h3','個人警示與包裝原句'));
-   const prefs=ctx.prefs(),rules=ctx.rules(),phrases=ingredient.split(/[。；;\n]/).filter(Boolean);let hits=0;
-   const alert=(name,words,source)=>{for(const p of phrases){if(!Labels.ranges(p,words).length)continue;hits++;const box=el('div',undefined,'meal-warning');box.append(el('strong',name),el('p',p));if(source&&/^https:\/\//i.test(source))box.append(anchor('警示來源',source));target.append(box);}};
+   const prefs=ctx.prefs(),rules=ctx.rules(),phrases=Labels.alertPhrases(ingredient);let hits=0;
+   const alert=(name,words,source,rule=null)=>{for(const p of phrases){if(!(rule?Labels.alertRanges(p,rule):Labels.ranges(p,words)).length)continue;hits++;const box=el('div',undefined,'meal-warning');box.append(el('strong',rule?name+' · '+Labels.alertContext(p):name),el('p',p));if(source&&/^https:\/\//i.test(source))box.append(anchor('警示來源',source));target.append(box);}};
    for(const word of prefs.words)alert('我的關鍵詞：'+word,[word]);
-   for(const r of rules)if(!prefs.disabled.includes(r['名稱']))alert(r['名稱']+'｜'+r['提醒文字'],r['關鍵詞'].split('|'),r['來源網址']);
+   for(const r of rules)if(!prefs.disabled.includes(r['名稱']))alert(r['名稱']+'｜'+r['提醒文字'],[],r['來源網址'],r);
    if(!hits)target.append(el('p','未比對到已啟用的警示，不代表不含過敏原。請核對原包裝。','hint'));
    target.append(el('h3','營養組成與均衡搭配'),el('p',FoodAssessment.advice[category]||FoodAssessment.advice.other));
    const checked=[...$('mealGroups').querySelectorAll('input:checked')].map(n=>n.value);

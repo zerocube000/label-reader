@@ -33,3 +33,5 @@ OCR 初始化：保留固定 PaddleOCR.js 0.4.2 與 PP-OCRv5。SDK 匯入先使�
 模型本地部署：wrangler build.command 執行 node scripts/prepare-ocr.mjs，從 PaddlePaddle 官方 Hugging Face pinned revisions 取得 ONNX/YAML、驗證權重 SHA-256 及 model_name、封裝為未壓縮 USTAR；失敗時使用 pinned TAR 鏡像且檢查整檔與內部權重雜湊。兩檔部署為 /ocr-assets/v5/det.tar 與 rec.tar；任何驗證失敗均阻止建置。執行時不再轉送外部模型，首次載入由本站下載，HTTP cache max-age 7天。SDK、OpenCC、WASM 仍使用原 CDN，非完全離線自託管。若本機測試請先 node scripts/prepare-ocr.mjs。
 
 直接輸入：比較 A/B、營養成分表/營養標示卡片提供拍照、相簿、貼上文字。即時相機直接開啟；相簿選定照片才切換共用掃描器，取消不清除原草稿。貼上文字直接聚焦校正欄，照片區暫隱藏；再次拍照/選圖恢復照片區。保留辨識及收錄確認、營養逐項驗證；其他版本各自保留相機與 OCR 實作。
+
+內建警示（20261213-allergen1）：data/alerts.csv 依衛授食字第1071302165號增為11類食品過敏原＋原苯酮尿症，保留花生/PKU 名稱與 localStorage 停用設定；新增規則預設啟用。labels.js 的 alertRanges/alertPhrases/alertContext 供掃描與營養評估共用，減少蛋白質等常見誤命中，保留否定、可能含有及製程文字並提示核對；不檢測實際過敏原、濃度或法規合規。法規例外寫在提醒文字，不自動判定豁免。

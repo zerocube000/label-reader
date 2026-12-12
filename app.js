@@ -57,16 +57,16 @@ function link(label,url) {
   try { const parsed = new URL(url); if (parsed.protocol === 'https:') el.href = parsed.href; } catch {}
   el.target = '_blank'; el.rel = 'noreferrer'; return el;
 }
-function highlight(el,raw,words) {
+function highlight(el,raw,words,positions=null) {
   let offset = 0;
   el.replaceChildren();
-  for (const [a,b] of Labels.ranges(raw,words)) {
+  for (const [a,b] of (positions||Labels.ranges(raw,words))) {
     el.append(raw.slice(offset,a),node('mark',raw.slice(a,b))); offset=b;
   }
   el.append(raw.slice(offset));
 }
 function prefUI() {
-  $('words').replaceChildren(); $('builtins').replaceChildren();
+  $('words').replaceChildren(); $('builtins').replaceChildren(); $('otherBuiltins').replaceChildren();
   if (!prefs.words.length) $('words').append(node('p','尚未新增關鍵詞。','hint'));
   for (const word of prefs.words) {
     const btn = node('button',word + ' ×'); btn.setAttribute('aria-label','移除 '+word);
@@ -77,7 +77,7 @@ function prefUI() {
     const label = node('label',undefined,'check'), check=node('input');
     check.type='checkbox'; check.checked=!prefs.disabled.includes(rule['名稱']);
     check.onchange=()=>{prefs.disabled=prefs.disabled.filter(w=>w!==rule['名稱']); if (!check.checked) prefs.disabled.push(rule['名稱']); persist(); render();};
-    label.append(check,rule['名稱']); $('builtins').append(label);
+    label.append(check,rule['名稱']); $(rule['類別']==='食品過敏原'?'builtins':'otherBuiltins').append(label);
   }
 }
 $('wordForm').onsubmit = e => {
@@ -122,14 +122,14 @@ function render() {
   if(!confirmed) return;
   const report=$('report'); report.replaceChildren(); const messages=[];
   const activeRules=rules.filter(r=>!prefs.disabled.includes(r['名稱']));
-  const allWords=[...prefs.words,...activeRules.flatMap(r=>r['關鍵詞'].split('|'))];
+  const positions=Labels.mergeAlertRanges([...Labels.ranges(confirmed,prefs.words),...activeRules.flatMap(r=>Labels.alertRanges(confirmed,r))]);
   report.append(node('h3','已確認的包裝原文'));
-  const original=node('div',undefined,'original'); highlight(original,confirmed,allWords); report.append(original);
+  const original=node('div',undefined,'original'); highlight(original,confirmed,[],positions); report.append(original);
   const alertTitle=node('h3','警示與命中原句'); report.append(alertTitle);
-  const phrases=confirmed.split(/[。；;\n]|[，,](?=\s*(?:但|惟|本|同一|共用|可能|亦|不含|未含|may contain))/i).map(v=>v.trim()).filter(Boolean);
-  function alertBox(title, matches, keywords, url) {
+  const phrases=Labels.alertPhrases(confirmed);
+  function alertBox(title, matches, keywords, url, rule=null) {
     const box=node('div'); box.append(node('strong',title));
-    for (const phrase of matches) { const quote=node('blockquote'); highlight(quote,phrase,keywords); box.append(quote); }
+    for (const phrase of matches) { const quote=node('blockquote'); highlight(quote,phrase,keywords,rule?Labels.alertRanges(phrase,rule):null); box.append(quote); }
     if(url) box.append(link('查核警示來源',url));
     report.append(box); messages.push(title+'\n'+matches.join('\n'));
   }
@@ -138,13 +138,8 @@ function render() {
     if(matches.length) alertBox('我的關鍵詞 · '+word,matches,[word]);
   }
   for (const rule of activeRules) {
-    const terms=rule['關鍵詞'].split('|');
-    const matches=phrases.filter(s=>Labels.ranges(s,terms).length);
-    for (const s of matches) {
-      let context='包裝文字';
-      if(/產線|生產線|設備|廠房|同廠|可能含|may contain/i.test(s)) context='可能含有／製程提醒';
-      else if(!/不含|未含|無添加/.test(s) && /本產品含|本品含|本商品含/.test(s)) context='包裝標示含有';
-      alertBox(rule['名稱']+' · '+context+'｜'+rule['提醒文字'],[s],terms,rule['來源網址']);
+    for (const s of phrases.filter(s=>Labels.alertRanges(s,rule).length)) {
+      alertBox(rule['名稱']+' · '+Labels.alertContext(s)+'｜'+rule['提醒文字'],[s],[],rule['來源網址'],rule);
     }
   }
   if (!messages.length) { const msg='本次文字未比對到已啟用的警示，請核對包裝。'; report.append(node('p',msg)); messages.push(msg); }
@@ -822,7 +817,7 @@ $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navi
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
-console.info('讀配料版本：20261212-alertfirst1（PaddleOCR）');
+console.info('讀配料版本：20261213-allergen1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){

@@ -256,6 +256,54 @@ const Labels = (() => {
     return {left,right,groups:[both,onlyA,onlyB]};
   }
   function compare(a,b,index){return compareDetailed(a,b,index).groups.map(group=>group.map(e=>e.name));}
-  return {csv,clean,pattern,ranges,ingredients,compare,compareDetailed,extractIngredientBody,additiveKey,commonIngredients,categoryWords,protectedOCRWords};
+
+  // Built-in alerts are keyword evidence, not proof of an allergen or a compliance decision.
+  function mergeAlertRanges(hits) {
+    const merged=[];
+    for(const [a,b] of hits.sort((x,y)=>x[0]-y[0]||y[1]-x[1])){
+      const last=merged.at(-1);
+      if(last&&a<last[1])last[1]=Math.max(last[1],b);else merged.push([a,b]);
+    }
+    return merged;
+  }
+  function alertRanges(raw,rule){
+    const name=rule['名稱'],words=rule['關鍵詞'].split('|').filter(Boolean);
+    let hits=ranges(raw,words);
+    // Avoid the most common known lookalikes. Never suppress explicit egg/fish names
+    // outside those spans. All remaining hits still need human confirmation.
+    const exclusions={
+      '蛋過敏':['蛋白質','蛋白酶','乳蛋白','大豆蛋白','植物蛋白','豌豆蛋白','小麥蛋白','米蛋白','魚蛋白','肉蛋白','膠原蛋白','水解蛋白','酪蛋白','乳清蛋白','蛋白糖','蛋白質含量'],
+      '魚類過敏':['章魚','魷魚','鱿鱼','墨魚','魚腥草','鱷魚','鰐魚','木魚','魚眼','魚骨圖'],
+      '芝麻過敏':['芝麻葉']
+    };
+    const excluded=exclusions[name]||[];
+    const skip=ranges(raw,excluded);
+    hits=hits.filter(([a,b])=>!skip.some(([x,y])=>a>=x&&b<=y));
+    if(name==='蛋過敏'){
+      hits=hits.filter(([a,b])=>{
+        const t=raw.slice(a,b).replace(/\s/g,'');
+        if(t!=='蛋'&&t!=='蛋白')return true;
+        const left=raw.slice(0,a).trimEnd(),right=raw.slice(b).trimStart();
+        const leftOK=!left||/[：:、，,；;。()（）/\n]$/.test(left)||/(?:含有|含|及|與|和|等|處理|生產|加工|不含|未含)$/.test(left);
+        const rightOK=!right||/^[：:、，,；;。()（）/\s]/.test(right)||/^(?:及|與|和|等|類|製品|成分|過敏)/.test(right);
+        return leftOK&&rightOK;
+      });
+    }
+    return hits;
+  }
+  function alertPhrases(raw){
+    return String(raw||'').split(/[。；;\n]|[，,](?=\s*(?:但|惟|本|同一|共用|可能|亦|不含|未含|may contain))/i).map(s=>s.trim()).filter(Boolean);
+  }
+  function alertContext(s){
+    // The label is a description of the whole quoted phrase, not a finding that
+    // the specific matched allergen is present. Mixed and negative statements
+    // remain visible rather than being silently treated as absent.
+    if(/不含|未含|無添加|無麩質|不含有|free from|does not contain|gluten.free|dairy.free|egg.free|milk.free|no (?:added|contains?)/i.test(s))return '否定／限制語句（請核對）';
+    if(/產線|生產線|設備|廠房|同廠|同一工廠|同一製程|共用|可能含|可能混入|可能有|may contain|shared equipment|facility/i.test(s))return '可能含有／製程提醒';
+    if(/本產品含|本品含|本商品含|過敏原資訊|過敏原標示|contains?\s*[:：]/i.test(s))return '過敏原相關醒語（請核對）';
+    return '包裝文字（請核對）';
+  }
+
+  return {csv,clean,pattern,ranges,alertRanges,alertPhrases,alertContext,mergeAlertRanges,ingredients,compare,compareDetailed,extractIngredientBody,additiveKey,commonIngredients,categoryWords,protectedOCRWords};
 })();
 if (typeof module !== 'undefined') module.exports = Labels;
