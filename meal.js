@@ -139,5 +139,28 @@ const Meal=(()=>{
    for(const id of ['mealAmount','mealBasis','mealCategory','mealGroups'])$(id).addEventListener('input',invalidateResult);
    $('mealEvaluate').onclick=evaluate;status();
  }
- return {mount,accept,refresh:status,getConfirmed:()=>verified};
+ function snapshot(){
+   return {ingredient,nutritionRaw,draft,amount:$('mealAmount').value,basis:$('mealBasis').value,category:$('mealCategory').value,groups:[...$('mealGroups').querySelectorAll('input:checked')].map(n=>n.value)};
+ }
+ function restore(s){
+   if(!s||typeof s!=='object')return;
+   ingredient=typeof s.ingredient==='string'?s.ingredient:'';
+   nutritionRaw=typeof s.nutritionRaw==='string'?s.nutritionRaw:'';
+   draft=nutritionRaw?NutritionLabel.parse(nutritionRaw):null;
+   if(draft&&s.draft){
+     for(const k of ['servingAmount','servingUnit','packageServings','basisUnit'])if(typeof s.draft[k]==='string')draft[k]=s.draft[k];
+     for(const [k] of NutritionLabel.fields)for(const col of ['serving','hundred'])if(typeof s.draft.rows?.[k]?.[col]==='string')draft.rows[k][col]=s.draft.rows[k][col];
+   }
+   verified=null; // Reconfirm against the label after an unexpected reload.
+   for(const [id,key] of [['mealAmount','amount'],['mealBasis','basis'],['mealCategory','category']])$(id).value=typeof s[key]==='string'?s[key]:'';
+   for(const n of $('mealGroups').querySelectorAll('input'))n.checked=Array.isArray(s.groups)&&s.groups.includes(n.value);
+   renderNutrition();invalidateResult();status();
+ }
+ function resetSession(){
+   ingredient='';nutritionRaw='';draft=null;verified=null;
+   for(const id of ['mealAmount','mealBasis','mealCategory'])$(id).value='';
+   for(const n of $('mealGroups').querySelectorAll('input'))n.checked=false;
+   renderNutrition();invalidateResult();status();
+ }
+ return {mount,accept,refresh:status,getConfirmed:()=>verified,snapshot,restore,resetSession};
 })();

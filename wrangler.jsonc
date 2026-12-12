@@ -2,9 +2,12 @@
   "name": "label-reader",
   "compatibility_date": "2026-12-08",
   "assets": {
-    "directory": "."
+    "directory": ".",
+    "binding": "ASSETS"
   },
-  "previews": {}
+  "previews": {},
+  "main": "ocr-relay.mjs",
+  "build": {
+    "command": "node scripts/prepare-ocr.mjs"
+  }
 }
-
-
