@@ -3,19 +3,19 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="theme-color" content="#ffab24">
-    <link rel="manifest" href="./manifest.webmanifest?v=20261212-debug1">
+    <link rel="manifest" href="./manifest.webmanifest?v=20261212-ocrfix1">
     <link rel="apple-touch-icon" href="./icons/apple-touch-orange-180.png">
     <link rel="icon" type="image/svg+xml" href="./icons/brand-orange.svg">
     <title>讀配料｜食品標示閱讀工具</title>
-    <link rel="stylesheet" href="style.css?v=20261212-debug1">
-    <script defer src="diagnostics.js?v=20261212-debug1"></script>
-    <script defer src="labels.js?v=20261212-debug1"></script>
+    <link rel="stylesheet" href="style.css?v=20261212-ocrfix1">
+    <script defer src="diagnostics.js?v=20261212-ocrfix1"></script>
+    <script defer src="labels.js?v=20261212-ocrfix1"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/opencc-js@1.0.5/dist/umd/full.js"></script>
-    <script defer src="nutrition.js?v=20261212-debug1"></script>
-    <script defer src="assessment.js?v=20261212-debug1"></script>
-    <script defer src="meal.js?v=20261212-debug1"></script>
-    <script defer src="app.js?v=20261212-debug1"></script>
-    <script defer src="./pwa.js?v=20261212-debug1"></script>
+    <script defer src="nutrition.js?v=20261212-ocrfix1"></script>
+    <script defer src="assessment.js?v=20261212-ocrfix1"></script>
+    <script defer src="meal.js?v=20261212-ocrfix1"></script>
+    <script defer src="app.js?v=20261212-ocrfix1"></script>
+    <script defer src="./pwa.js?v=20261212-ocrfix1"></script>
 </head>
 <body><header><button class="brand" type="button" data-page="home" aria-label="讀配料首頁"><img class="logo" src="./icons/brand-orange.svg" alt="" aria-hidden="true" width="37" height="37">讀配料</button><nav aria-label="主要功能"><button data-page="home" aria-current="page">首頁</button><button data-page="scan">掃描標示</button><button data-page="compare">兩包比較</button><button data-page="alerts">我的警示庫</button><button data-page="meal">營養評估</button></nav></header>
 <main>
@@ -41,4 +41,4 @@
 <div id="mealInlineScanner" hidden><div id="mealScanBanner" class="card meal-notice"><div class="heading"><h2 id="mealScanMessage"></h2><button id="mealScanCancel" type="button">取消本次掃描</button></div><p class="hint">可直接拍照、選取照片或貼上已核對文字，完成後收錄至本頁。</p></div><div id="mealWorkspaceHost"></div></div>
 <article id="mealNutritionReview" class="card" hidden></article>
 <article class="card"><h2>3｜食品類型與實際食用量</h2><div class="meal-fields"><label>食品類型<select id="mealCategory"><option value="">請選擇</option><option value="snack">零食／餅乾</option><option value="drink">飲料</option><option value="grain">穀類／主食</option><option value="dairy">乳品（固態）</option><option value="meal">即食餐點</option><option value="meat">肉類加工品</option><option value="seasoning">調味料</option><option value="gum">口香糖／糖果</option><option value="other">其他食品</option></select></label><label>實際食用量<input id="mealAmount" type="number" min="0" step="any" inputmode="decimal" placeholder="例如42"></label><label>單位<select id="mealBasis"><option value="">請選擇</option><option value="g">公克</option><option value="ml">毫升</option></select></label></div><h3>整餐食物類別（選填）</h3><p class="hint">勾選本餐實際吃到的食物，不會由配料名稱自動推定份量。</p><div id="mealGroups" class="meal-groups"></div><div class="actions"><button id="mealEvaluate" class="primary" disabled>開始綜合評估</button><button id="mealReset">清除本次商品</button></div></article><article id="mealResult" class="card" hidden></article></section>
-<details id="debugPanel" class="card debug-panel"><summary>問題回報／除錯資訊</summary><p class="hint">遇到拍照、辨識或跳回首頁問題時，展開此區截圖，或複製資訊給開發者。僅記錄版本、裝置瀏覽器、操作階段、錯誤代碼及數值摘要，不含照片、配料原文或個人警示詞。紀錄暫存在本分頁，最多保留最近12筆，閒置逾2小時失效。</p><pre id="debugOutput" tabindex="0" aria-label="除錯紀錄">正在初始化…</pre><div class="actions"><button id="debugCopy" type="button">複製除錯資訊</button><button id="debugClear" type="button">清除除錯紀錄</button></div><p id="debugStatus" role="status" class="hint"></p></details></main><footer><span>讀配料 <small>｜20261212-debug1</small></span><div class="footer-links"><button class="link" type="button" data-disclaimer>免責聲明</button><button class="link" id="clearRecovery" type="button">清除本次資料</button></div></footer></body></html>
+<details id="debugPanel" class="card debug-panel"><summary>問題回報／除錯資訊</summary><p class="hint">遇到拍照、辨識或跳回首頁問題時，展開此區截圖，或複製資訊給開發者。僅記錄版本、裝置瀏覽器、操作階段、錯誤代碼、SDK 來源、已分類的初始化錯誤摘要及數值摘要，不含照片、配料原文或個人警示詞。紀錄暫存在本分頁，最多保留最近24筆，閒置逾2小時失效。</p><pre id="debugOutput" tabindex="0" aria-label="除錯紀錄">正在初始化…</pre><div class="actions"><button id="debugCopy" type="button">複製除錯資訊</button><button id="debugClear" type="button">清除除錯紀錄</button></div><p id="debugStatus" role="status" class="hint"></p></details></main><footer><span>讀配料 <small>｜20261212-ocrfix1</small></span><div class="footer-links"><button class="link" type="button" data-disclaimer>免責聲明</button><button class="link" id="clearRecovery" type="button">清除本次資料</button></div></footer></body></html>

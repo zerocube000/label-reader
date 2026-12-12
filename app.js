@@ -822,7 +822,7 @@ $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navi
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
-console.info('讀配料版本：20261212-debug1（PaddleOCR）');
+console.info('讀配料版本：20261212-ocrfix1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){
@@ -954,13 +954,71 @@ async function scan(file){
   }catch(e){clearImage();$('ocrStatus').textContent='無法讀取照片，請改選清楚的 JPG／PNG。';debug('IMG-FAIL',{error:e?.name||'Error'});console.error(e);}
   finally{scanPhase='';setScanBusy(false);checkpoint();}
 }
+// Use the same pinned SDK and model; retry only when loading/initializing fails.
+const sdkSources=[
+  {name:'jsdelivr',url:'https://cdn.jsdelivr.net/npm/@paddleocr/paddleocr-js@0.4.2/+esm'},
+  {name:'esm-sh',url:'https://esm.sh/@paddleocr/paddleocr-js@0.4.2'}
+];
+let preferredSDK=0,preferWasm=iosDevice;
+function ocrFailureDetail(error){
+  const name=typeof error?.name==='string'&&/^[A-Za-z][A-Za-z0-9]{0,50}$/.test(error.name)?error.name:'Error';
+  // Initialization does not receive label text. Preserve useful error phrases only;
+  // do not store URLs, paths, quoted values or unclassified arbitrary messages.
+  const msg=String(error?.message||'');
+  const patterns=[
+    ['dynamic-import',/dynamically imported module|importing a module script|module script|module specifier|failed to resolve module/i],
+    ['fetch',/failed to fetch|fetch failed|networkerror|network error|load failed|network request/i],
+    ['wasm-init',/webassembly|wasm|compileerror|instantiate|simd|no available backend/i],
+    ['gpu-init',/webgpu|gpu adapter|gpu device|requestadapter|requestdevice/i],
+    ['model-resource',/model|inference\.onnx|inference\.yml|archive|tar file|checksum/i],
+    ['missing-api',/is not a function|is not defined|cannot read properties|undefined|null/i],
+    ['memory',/out of memory|memory allocation|allocation failed/i],
+    ['cors',/cors|cross.origin|access.control.allow.origin/i],
+    ['http',/http|status code|response status/i]
+  ];
+  const reason=patterns.find(([,re])=>re.test(msg))?.[0]||'unclassified';
+  // Match only known developer-facing message fragments, not arbitrary input.
+  const fragments=['Failed to fetch dynamically imported module','Importing a module script failed','Failed to fetch','NetworkError','Load failed','no available backend found','WebAssembly','Cannot read properties of undefined','Cannot read properties of null','is not a function','is not defined','out of memory','WebGPU','CORS'];
+  const detail=fragments.find(s=>msg.toLowerCase().includes(s.toLowerCase()))||'';
+  const status=msg.match(/(?:HTTP|status(?: code)?)\s*[:=]?\s*([45]\d\d)\b/i)?.[1];
+  return {error:name,reason,...(detail?{message:detail}:{}),...(status?{httpStatus:Number(status)}:{})};
+}
+async function loadOCRSDK(importModule=(url)=>import(url)){
+  let last;
+  for(const i of [preferredSDK,1-preferredSDK]){
+    const src=sdkSources[i];debug('OCR-SDK-START',{source:src.name});
+    try{
+      const sdk=await importModule(src.url);
+      if(typeof sdk?.PaddleOCR?.create!=='function')throw new TypeError('PaddleOCR.create is not a function');
+      preferredSDK=i;debug('OCR-SDK-READY',{source:src.name});return {PaddleOCR:sdk.PaddleOCR,index:i,source:src.name};
+    }catch(e){last=e;debug('OCR-SDK-FAIL',{source:src.name,...ocrFailureDetail(e)});}
+  }
+  throw last||new Error('SDK load failed');
+}
+async function initializePaddle(loadSDK=loadOCRSDK){
+  $('ocrStatus').textContent='正在載入文字辨識程式…';
+  const {PaddleOCR,index,source}=await loadSDK();
+  const backends=preferWasm?['wasm']:['auto','wasm'];
+  let last;
+  for(const backend of backends){
+    debug('OCR-MODEL-START',{source,backend});
+    $('ocrStatus').textContent=backend==='wasm'?'正在準備相容模式辨識模型…':'正在準備文字辨識模型…';
+    try{
+      const ocr=await PaddleOCR.create({lang:'ch',ocrVersion:'PP-OCRv5',...(iosDevice||backend==='wasm'?{textDetectionBatchSize:1,textRecognitionBatchSize:1}:{}),ortOptions:{backend,numThreads:1}});
+      preferWasm=backend==='wasm';debug('OCR-MODEL-READY',{source,backend});return ocr;
+    }catch(e){
+      last=e;debug('OCR-MODEL-FAIL',{source,backend,...ocrFailureDetail(e)});
+      if(backend==='auto')debug('OCR-BACKEND-FALLBACK',{backend:'wasm'});
+    }
+  }
+  // On the next explicit user retry prefer the other SDK distribution.
+  // Do not keep initializing models indefinitely within the same scan.
+  preferredSDK=1-index;preferWasm=true;
+  throw last||new Error('Model initialization failed');
+}
 async function getPaddle(){
   if(!paddlePromise){
-    debug('OCR-MODEL-START',{backend:iosDevice?'wasm':'auto'});
-    paddlePromise=(async()=>{
-      const {PaddleOCR}=await import('https://cdn.jsdelivr.net/npm/@paddleocr/paddleocr-js@0.4.2/+esm');
-      return PaddleOCR.create({lang:'ch',ocrVersion:'PP-OCRv5',...(iosDevice?{textDetectionBatchSize:1,textRecognitionBatchSize:1}:{}),ortOptions:{backend:iosDevice?'wasm':'auto',numThreads:1}});
-    })().catch(e=>{paddlePromise=null;throw e;});
+    paddlePromise=initializePaddle().catch(e=>{paddlePromise=null;throw e;});
   }
   return paddlePromise;
 }
@@ -973,14 +1031,14 @@ $('runOCR').onclick=async()=>{
   if($('draft').value.trim()&&!window.confirm('重新辨識會取代目前的校正文字，是否繼續？'))return;
   setScanBusy(true);invalidate();scanPhase='ocr';debug('OCR-START',{ios:iosDevice});checkpoint();
   $('ocrStatus').textContent=paddlePromise?'正在準備文字辨識…':'首次使用需下載辨識模型，請保持網路連線。';
-  let phase='load',cv;
+  let phase='prepare',cv;
   try{
     const r=sourceCrop(),maxSide=iosDevice?2200:3200,maxPixels=iosDevice?3000000:6000000;
     const scale=Math.min(1,maxSide/Math.max(r.w,r.h),Math.sqrt(maxPixels/(r.w*r.h)));
     cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(r.w*scale));cv.height=Math.max(1,Math.round(r.h*scale));
     const ctx=cv.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);
     ctx.drawImage($('photo'),r.x,r.y,r.w,r.h,0,0,cv.width,cv.height);
-    const ocr=await getPaddle();phase='predict';debug('OCR-PREDICT',{width:cv.width,height:cv.height,detLimit:Math.min(iosDevice?1600:2560,Math.max(cv.width,cv.height))});
+    debug('OCR-PREPARE-OK',{width:cv.width,height:cv.height});phase='load';const ocr=await getPaddle();phase='predict';debug('OCR-PREDICT',{width:cv.width,height:cv.height,detLimit:Math.min(iosDevice?1600:2560,Math.max(cv.width,cv.height))});
     $('ocrStatus').textContent='正在辨識文字…';
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     const [result]=await ocr.predict(cv,{textDetLimitSideLen:Math.min(iosDevice?1600:2560,Math.max(cv.width,cv.height)),textDetLimitType:'max',textRecScoreThresh:0});
@@ -1823,8 +1881,8 @@ if(mealScanKind!=='nutrition') finalText = repairIngredientPunctuation(finalText
       $('ocrStatus').textContent='辨識完成，請核對文字。';
     }else $('ocrStatus').textContent='未讀到文字，原有文字未變更。請調整裁切範圍或重拍。';
   }catch(e){
-    $('ocrStatus').textContent=phase==='load'?'辨識模型載入失敗，請確認網路連線後重試；也可直接貼上文字。':'辨識失敗，請重試、調整範圍或貼上文字。原有文字未變更。';
-    debug(phase==='load'?'OCR-LOAD-FAIL':'OCR-PREDICT-FAIL',{error:e?.name||'Error'});
+    $('ocrStatus').textContent=phase==='load'?'辨識資源初始化失敗，請換網路或重新整理後重試；也可直接貼上文字。請展開頁尾除錯資訊。':phase==='prepare'?'照片前處理失敗，請重新選取照片或縮小裁切範圍。':'辨識失敗，請重試、調整範圍或貼上文字。原有文字未變更。';
+    debug(phase==='load'?'OCR-LOAD-FAIL':phase==='prepare'?'OCR-PREPARE-FAIL':'OCR-PREDICT-FAIL',phase==='load'?ocrFailureDetail(e):{error:e?.name||'Error'});
     console.error('PaddleOCR '+phase,e);
     if(phase==='predict')await releasePaddle();
   }finally{
