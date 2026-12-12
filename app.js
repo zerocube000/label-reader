@@ -822,12 +822,12 @@ $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navi
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
-console.info('讀配料版本：20261212-localmodel1（PaddleOCR）');
+console.info('讀配料版本：20261212-contrast1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){
   working=busy;
-  for(const id of ['cameraOpen','album','demo','draft','samplePhoto','resetCrop','runOCR']) $(id).disabled=busy;
+  for(const id of ['cameraOpen','album','demo','draft','samplePhoto','resetCrop','runOCR','originalOCR']) $(id).disabled=busy;
   preview.setAttribute('aria-disabled',String(busy));
   for(const id of ['mealScanCancel','compareScanCancel','mealScanIngredient','mealScanNutrition','mealReset','mealEvaluate']) $(id).disabled=busy;
   if(!busy)Meal.refresh();
@@ -933,7 +933,7 @@ window.addEventListener('resize',drawCrop);
 $('resetCrop').onclick=()=>{crop={x:0,y:0,w:1,h:1};drawCrop();};
 async function scan(file){
   if(!file||working)return;
-  setScanBusy(true);invalidate();$('draft').value='';clearImage();scanPhase='image';debug('IMG-START',{bytes:file.size||0,mime:file.type||'unknown'});checkpoint();
+  setScanBusy(true);invalidate();$('draft').value='';clearImage();$('originalOCR').checked=false;scanPhase='image';debug('IMG-START',{bytes:file.size||0,mime:file.type||'unknown'});checkpoint();
   $('analysisStatus').textContent='請先辨識或輸入標示文字，再確認分析。';
   $('ocrStatus').textContent='正在載入照片…';
   try{
@@ -1032,6 +1032,35 @@ async function releasePaddle(){
   const previous=paddlePromise;paddlePromise=null;
   if(previous){try{const ocr=await previous;await ocr.dispose();debug('OCR-RELEASED');}catch(e){debug('OCR-RELEASE-FAIL',{error:e?.name||'Error'});console.warn('OCR disposal failed',e?.name);}}
 }
+// Detect red/orange letters on gold/yellow backgrounds and stretch a color-opponent channel.
+// Do not binarize, sharpen aggressively or retain an extra full-resolution image.
+function enhanceColorLabel(ctx,w,h){
+  const image=ctx.getImageData(0,0,w,h),p=image.data;
+  const hist=new Uint32Array(256);
+  let gold=0,red=0,total=0;
+  // Sample a regular grid rather than allocating an additional image.
+  const step=Math.max(1,Math.ceil(Math.sqrt(w*h/40000)));
+  const channel=(r,g)=>Math.max(0,Math.min(255,Math.round(g-.65*r+84)));
+  for(let y=0;y<h;y+=step)for(let x=0;x<w;x+=step){
+    const i=(y*w+x)*4,r=p[i],g=p[i+1],b=p[i+2];total++;
+    if(r>60&&g>1.3*b+8&&r>.95*g&&g>.57*r)gold++;
+    if(r>55&&r>1.45*g&&r>1.25*b)red++;
+    hist[channel(r,g)]++;
+  }
+  const ratio=(n)=>Math.round(n/Math.max(1,total)*1000)/1000;
+  if(gold/total<.23||red/total<.07)return {profile:'original',goldRatio:ratio(gold),redRatio:ratio(red)};
+  function percentile(q){let acc=0;for(let k=0;k<256;k++){acc+=hist[k];if(acc>=total*q)return k;}return 255;}
+  const lo=percentile(.02),hi=percentile(.98);
+  if(hi-lo<24)return {profile:'original',goldRatio:ratio(gold),redRatio:ratio(red)};
+  const gain=255/(hi-lo);
+  for(let i=0;i<p.length;i+=4){
+    const v=Math.max(0,Math.min(255,(channel(p[i],p[i+1])-lo)*gain));
+    p[i]=p[i+1]=p[i+2]=v;
+  }
+  ctx.putImageData(image,0,0);
+  return {profile:'red-on-gold',goldRatio:ratio(gold),redRatio:ratio(red),contrastLow:lo,contrastHigh:hi};
+}
+
 $('runOCR').onclick=async()=>{
   if(working||!imageURL||drag)return;
   if($('draft').value.trim()&&!window.confirm('重新辨識會取代目前的校正文字，是否繼續？'))return;
@@ -1040,16 +1069,20 @@ $('runOCR').onclick=async()=>{
   let phase='prepare',cv;
   try{
     const r=sourceCrop(),maxSide=iosDevice?2200:3200,maxPixels=iosDevice?3000000:6000000;
-    const scale=Math.min(1,maxSide/Math.max(r.w,r.h),Math.sqrt(maxPixels/(r.w*r.h)));
+    const scale=Math.min($('originalOCR').checked?1:Math.max(1,Math.min(2,1400/Math.max(r.w,r.h))),maxSide/Math.max(r.w,r.h),Math.sqrt(maxPixels/(r.w*r.h)));
     cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(r.w*scale));cv.height=Math.max(1,Math.round(r.h*scale));
-    const ctx=cv.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);
+    const ctx=cv.getContext('2d',{willReadFrequently:true});ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);
+    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
     ctx.drawImage($('photo'),r.x,r.y,r.w,r.h,0,0,cv.width,cv.height);
+    const enhancement=$('originalOCR').checked?{profile:'manual-original'}:enhanceColorLabel(ctx,cv.width,cv.height);
+    debug('OCR-ENHANCE',{...enhancement,scale:Math.round(scale*100)/100});
+    const sensitive=enhancement.profile==='red-on-gold';
     debug('OCR-PREPARE-OK',{width:cv.width,height:cv.height});phase='load';const ocr=await getPaddle();phase='predict';debug('OCR-PREDICT',{width:cv.width,height:cv.height,detLimit:Math.min(iosDevice?1600:2560,Math.max(cv.width,cv.height))});
     $('ocrStatus').textContent='正在辨識文字…';
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-    const [result]=await ocr.predict(cv,{textDetLimitSideLen:Math.min(iosDevice?1600:2560,Math.max(cv.width,cv.height)),textDetLimitType:'max',textRecScoreThresh:0});
+    const [result]=await ocr.predict(cv,{textDetLimitSideLen:Math.min(iosDevice?1600:2560,Math.max(cv.width,cv.height)),textDetLimitType:'max',textRecScoreThresh:0,...(sensitive?{textDetThresh:.25,textDetBoxThresh:.50}: {})});
     if(!Array.isArray(result?.items))throw Error('Invalid OCR result');
-    debug('OCR-RAW',{boxes:result.items.length});
+    debug('OCR-RAW',{boxes:result.items.length,profile:enhancement.profile,detected:result.metrics?.detectedBoxes,recognized:result.metrics?.recognizedCount,meanScore:result.items.length?Math.round(result.items.reduce((n,x)=>n+(Number(x.score)||0),0)/result.items.length*1000)/1000:0});
     // ===== OCR 文字版面重組開始 =====
 
 const text = (function rebuildOCRText(items) {
@@ -1884,7 +1917,7 @@ if(mealScanKind!=='nutrition') finalText = repairIngredientPunctuation(finalText
     debug(text?'OCR-OK':'OCR-EMPTY',{characters:text?.length||0});
     if(text){
       $('draft').value=text;$('analysisStatus').textContent=mealScanKind==='nutrition'?'請核對營養項目、欄位、數值、小數點及單位，再收錄。':'請逐字核對原包裝，包含裁切範圍外的過敏原警語，再確認分析。';
-      $('ocrStatus').textContent='辨識完成，請核對文字。';
+      $('ocrStatus').textContent=sensitive?'辨識完成（彩色文字增強），請核對原包裝。若效果不佳，可勾選「使用原圖辨識」重試。':'辨識完成，請核對文字。';
     }else $('ocrStatus').textContent='未讀到文字，原有文字未變更。請調整裁切範圍或重拍。';
   }catch(e){
     $('ocrStatus').textContent=phase==='load'?'辨識資源初始化失敗，請換網路或重新整理後重試；也可直接貼上文字。請展開頁尾除錯資訊。':phase==='prepare'?'照片前處理失敗，請重新選取照片或縮小裁切範圍。':'辨識失敗，請重試、調整範圍或貼上文字。原有文字未變更。';
