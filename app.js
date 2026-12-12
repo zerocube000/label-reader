@@ -815,16 +815,16 @@ $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navi
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
-console.info('讀配料版本：20261210-compare2（PaddleOCR）');
+console.info('讀配料版本：20261212-camera1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){
   working=busy;
-  for(const id of ['camera','album','demo','draft','samplePhoto','resetCrop','runOCR']) $(id).disabled=busy;
+  for(const id of ['cameraOpen','camera','album','demo','draft','samplePhoto','resetCrop','runOCR']) $(id).disabled=busy;
   preview.setAttribute('aria-disabled',String(busy));
   for(const id of ['mealScanCancel','compareScanCancel','mealScanIngredient','mealScanNutrition','mealReset','mealEvaluate']) $(id).disabled=busy;
   if(!busy)Meal.refresh();
-  for(const id of ['camera','album']) $(id).closest('label').classList.toggle('file-busy',busy);
+  $('album').closest('label').classList.toggle('file-busy',busy);
   enable();
 }
 function clearImage(){
@@ -1810,6 +1810,89 @@ if(mealScanKind!=='nutrition') finalText = repairIngredientPunctuation(finalText
     if(phase==='predict'&&paddlePromise){const previous=paddlePromise;paddlePromise=null;try{const ocr=await previous;await ocr.dispose();}catch{}}
   }finally{if(cv){cv.width=1;cv.height=1;}setScanBusy(false);}
 };
+
+/* Live still capture. No microphone or recording; permission only on a user tap. */
+let liveStream=null,cameraEpoch=0,cameraActive=false,cameraCapturing=false;
+const cameraVideo=$('cameraVideo');
+function stopLiveCamera(){
+  if(!cameraActive)return;
+  cameraActive=false;cameraEpoch++;cameraCapturing=false;
+  if(liveStream){for(const track of liveStream.getTracks())track.stop();liveStream=null;}
+  cameraVideo.pause();cameraVideo.srcObject=null;cameraVideo.hidden=true;
+  $('liveCamera').hidden=true;$('stage').hidden=false;$('cameraTake').disabled=true;
+  $('cameraNative').disabled=false;
+  setScanBusy(false);
+}
+function cameraError(error){
+  const messages={
+    NotAllowedError:'未取得相機權限。請在瀏覽器的網站設定允許相機，或使用手機相機拍攝後從相簿選圖。',
+    NotFoundError:'找不到可使用的相機。請改用相簿選圖。',
+    NotReadableError:'相機目前無法使用，可能正被其他 App 占用。請關閉其他相機 App 後重試。',
+    OverconstrainedError:'裝置不支援要求的相機設定。可改用系統拍照。',
+    SecurityError:'瀏覽器安全設定限制相機。請使用 HTTPS 網址或改用相簿選圖。'
+  };
+  return messages[error?.name]||'目前瀏覽器無法開啟即時相機。可使用系統拍照，或先用手機相機拍攝後從相簿選圖。';
+}
+function syncCameraReady(){
+  $('cameraTake').disabled=!cameraActive||cameraCapturing||!liveStream||cameraVideo.readyState<2||!cameraVideo.videoWidth||!cameraVideo.videoHeight;
+}
+cameraVideo.addEventListener('loadeddata',syncCameraReady);
+cameraVideo.addEventListener('canplay',syncCameraReady);
+async function openLiveCamera(){
+  if(working||cameraActive)return;
+  cameraActive=true;const ticket=++cameraEpoch;
+  setScanBusy(true);$('liveCamera').hidden=false;$('stage').hidden=true;
+  $('cameraTake').disabled=true;$('cameraStatus').textContent='正在開啟相機，請允許相機權限。';
+  if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){
+    $('cameraStatus').textContent='目前瀏覽器或網址不支援即時相機，請使用下方系統拍照，或取消後從相簿選圖。';return;
+  }
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:2560},height:{ideal:1920}}});
+    if(!cameraActive||ticket!==cameraEpoch){for(const track of stream.getTracks())track.stop();return;}
+    liveStream=stream;
+    for(const track of stream.getVideoTracks())track.addEventListener('ended',()=>{
+      if(!cameraActive||ticket!==cameraEpoch)return;
+      $('cameraStatus').textContent='相機已停止，請取消後重新拍照或使用系統拍照。';
+      $('cameraTake').disabled=true;cameraVideo.hidden=true;
+    },{once:true});
+    cameraVideo.muted=true;cameraVideo.playsInline=true;cameraVideo.srcObject=stream;cameraVideo.hidden=false;
+    await cameraVideo.play();
+    if(!cameraActive||ticket!==cameraEpoch)return;
+    $('cameraStatus').textContent='請將食品標示對焦清楚，再按「拍下照片」。';syncCameraReady();
+  }catch(e){
+    if(!cameraActive||ticket!==cameraEpoch)return;
+    if(liveStream){for(const track of liveStream.getTracks())track.stop();liveStream=null;}
+    cameraVideo.srcObject=null;cameraVideo.hidden=true;$('cameraTake').disabled=true;
+    $('cameraStatus').textContent=cameraError(e);
+    console.warn('Live camera unavailable',e?.name);
+  }
+}
+async function captureLiveCamera(){
+  if(!cameraActive||cameraCapturing||$('cameraTake').disabled)return;
+  const ticket=cameraEpoch;cameraCapturing=true;syncCameraReady();$('cameraNative').disabled=true;
+  const canvas=document.createElement('canvas');
+  try{
+    canvas.width=cameraVideo.videoWidth;canvas.height=cameraVideo.videoHeight;
+    if(!canvas.width||!canvas.height)throw Error('empty frame');
+    const context=canvas.getContext('2d');
+    if(!context)throw Error('canvas unavailable');
+    context.drawImage(cameraVideo,0,0,canvas.width,canvas.height);
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.95));
+    if(!cameraActive||ticket!==cameraEpoch)return;
+    if(!blob)throw Error('empty photo');
+    stopLiveCamera();await scan(blob);
+  }catch(e){
+    if(cameraActive&&ticket===cameraEpoch){cameraCapturing=false;$('cameraNative').disabled=false;syncCameraReady();$('cameraStatus').textContent='拍攝失敗，請重新拍攝或使用系統拍照。';}
+    console.warn('Camera capture failed',e?.name);
+  }finally{canvas.width=1;canvas.height=1;}
+}
+$('cameraOpen').onclick=openLiveCamera;
+$('cameraTake').onclick=captureLiveCamera;
+$('cameraCancel').onclick=stopLiveCamera;
+$('cameraNative').onclick=()=>{stopLiveCamera();$('camera').click();};
+window.addEventListener('pagehide',stopLiveCamera);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopLiveCamera();});
+
 for(const id of ['camera','album']) $(id).onchange=e=>{const file=e.target.files?.[0];e.target.value='';if(file)scan(file);};
 $('samplePhoto').onclick=async()=>{try{const response=await fetch('example.png');if(!response.ok)throw Error();await scan(await response.blob());}catch{$('ocrStatus').textContent='無法載入範例照片。';}};
 function drawCompare(){
