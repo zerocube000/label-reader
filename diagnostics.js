@@ -1,7 +1,7 @@
 /* Lightweight local diagnostics. No raw OCR, photos, personal keywords, URLs or arbitrary error messages. */
 (()=>{
  'use strict';
- const version='20261212-localmodel1',key='label-reader.debug.v1',ttl=7200000,limit=24;
+ const version='20261212-direct1',key='label-reader.debug.v1',ttl=7200000,limit=24;
  let events=[],storageOK=true;
  try{const saved=JSON.parse(sessionStorage.getItem(key)||'null');if(saved&&Number.isFinite(saved.time)&&Date.now()-saved.time<=ttl&&Array.isArray(saved.events))events=saved.events.slice(-limit);}catch{storageOK=false;}
  const allowed=new Set(['page','mode','bytes','mime','width','height','backend','ios','detLimit','boxes','unplaced','medianHeight','columnSplit','layout','dictionary','changes','characters','error','secure','interrupted','file','line','column','navigation','source','reason','message','httpStatus','route','asset','upstream','cache']);

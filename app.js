@@ -822,11 +822,12 @@ $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navi
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
-console.info('讀配料版本：20261212-localmodel1（PaddleOCR）');
+console.info('讀配料版本：20261212-direct1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){
   working=busy;
+  for(const button of document.querySelectorAll('[data-direct-input]'))button.disabled=busy;
   for(const id of ['cameraOpen','album','demo','draft','samplePhoto','resetCrop','runOCR']) $(id).disabled=busy;
   preview.setAttribute('aria-disabled',String(busy));
   for(const id of ['mealScanCancel','compareScanCancel','mealScanIngredient','mealScanNutrition','mealReset','mealEvaluate']) $(id).disabled=busy;
@@ -1984,6 +1985,55 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stopLiveCam
 
 $('album').onchange=e=>{const file=e.target.files?.[0];e.target.value='';if(file)scan(file);};
 $('samplePhoto').onclick=async()=>{try{const response=await fetch('example.png');if(!response.ok)throw Error();await scan(await response.blob());}catch{$('ocrStatus').textContent='無法載入範例照片。';}};
+// Direct inputs: do not change the active scanner or discard drafts until a file is selected.
+let pendingDirectPick=null;
+function directOwner(kind){return kind.startsWith('compare')?'compare':'meal';}
+function showInlinePhoto(show){$('scanWorkspace').querySelector('.columns > article').hidden=!show;}
+function scrollInline(){ $(compareScanMode()?'compareInlineScanner':'mealInlineScanner').scrollIntoView({behavior:'smooth',block:'start'}); }
+function openDirectInput(kind,action){
+  if(working||$(directOwner(kind)).hidden)return;
+  if(action==='text'){
+    const wasSame=mealScanKind===kind;
+    if(!startMealScan(kind,false))return;
+    if(!wasSame&&!compareScanMode()){
+      const raw=$(kind==='ingredient'?'mealIngredientRaw':'mealNutritionRaw').textContent;
+      if(raw&&raw!=='尚無文字')$('draft').value=raw;
+      enable();
+    }
+    showInlinePhoto(false);
+    $('draft').focus({preventScroll:true});$('draft').scrollIntoView({behavior:'smooth',block:'center'});
+    return;
+  }
+  if(action==='camera'&&$('cameraOpen')){
+    if(!startMealScan(kind,false))return;
+    showInlinePhoto(true);scrollInline();$('cameraOpen').click();return;
+  }
+  const picker=$('directPhotoPicker');
+  pendingDirectPick={kind,owner:directOwner(kind)};
+  picker.value='';
+  if(action==='camera')picker.setAttribute('capture','environment');else picker.removeAttribute('capture');
+  // Keep click in the user gesture for mobile native file pickers.
+  picker.click();
+}
+function makeDirectActions(kind){
+  const group=node('div',undefined,'direct-input-actions');
+  for(const [action,label] of [['camera','拍照'],['album','相簿'],['text','貼上文字']]){
+    const b=node('button',label,action==='camera'?'primary':'');
+    b.type='button';b.dataset.directInput=action;b.disabled=working;
+    b.setAttribute('aria-label',(kind.startsWith('compare')?'商品 '+kind.slice(-1):kind==='ingredient'?'成分表':'營養標示')+'：'+label);
+    b.onclick=()=>openDirectInput(kind,action);group.append(b);
+  }
+  return group;
+}
+$('directPhotoPicker').addEventListener('cancel',()=>{pendingDirectPick=null;});
+$('directPhotoPicker').onchange=e=>{
+  const pending=pendingDirectPick,file=e.target.files?.[0];
+  pendingDirectPick=null;e.target.value='';
+  if(!file||!pending||working||$(pending.owner).hidden)return;
+  if(!startMealScan(pending.kind,false))return;
+  showInlinePhoto(true);scrollInline();scan(file);
+};
+
 function drawCompare(){
   $('slots').replaceChildren();$('diff').replaceChildren();
   const comparison=Labels.compareDetailed(slots.A,slots.B,index);
@@ -1997,8 +2047,7 @@ function drawCompare(){
       const raw=node('details');raw.append(node('summary','查看完整包裝原文'),node('div',slots[key],'original'));c.append(raw);
       if(!info.section.hasHeader)c.append(node('p',info.section.reason,'hint'));
     }
-    const btn=node('button',slots[key]?'重新掃描或貼上':'掃描或貼上文字');
-    btn.type='button';btn.className='primary';btn.onclick=()=>startMealScan('compare'+key);c.append(btn);
+    c.append(makeDirectActions('compare'+key));
     if(slots[key]){const remove=node('button','清除商品 '+key);remove.type='button';remove.onclick=()=>{if(working)return;if(!window.confirm('清除商品 '+key+'？'))return;if(mealScanKind==='compare'+key)closeMealScan();slots[key]='';drawCompare();};c.append(remove);}
     $('slots').append(c);
   }
@@ -2076,11 +2125,11 @@ function restoreScanSession(){
     if(img.complete&&img.naturalWidth)drawCrop();
   }
 }
-function startMealScan(kind){
-  if(working)return;
+function startMealScan(kind,scroll=true){
+  if(working)return false;
   if(mealScanKind){
-    if(mealScanKind===kind){$(compareScanMode()?'compareInlineScanner':'mealInlineScanner').scrollIntoView({behavior:'smooth'});return;}
-    if(!window.confirm('目前辨識尚未收錄，確定改掃另一項標示？'))return;
+    if(mealScanKind===kind){if(scroll)scrollInline();return true;}
+    if(!window.confirm('目前辨識尚未收錄，確定改掃另一項標示？'))return false;
     closeMealScan();
   }
   saveScanSession();mealScanKind=kind;
@@ -2088,11 +2137,11 @@ function startMealScan(kind){
   $('draft').value=compareScanMode()?slots[kind.slice(-1)]:'';updateMealScanMode();checkpoint();
   $('ocrStatus').textContent='請拍照、選擇相簿照片，或貼上已核對的標示文字。';
   $('analysisStatus').textContent=compareScanMode()?'核對後收錄為商品 '+kind.slice(-1)+'。':'核對後按「收錄至營養評估」。';
-  $(compareScanMode()?'compareInlineScanner':'mealInlineScanner').scrollIntoView({behavior:'smooth'});
+  showInlinePhoto(true);if(scroll)scrollInline();return true;
 }
 function closeMealScan(){
   if(!mealScanKind)return;
-  clearImage();mealScanKind=null;
+  clearImage();mealScanKind=null;showInlinePhoto(true);
   $('scanWorkspaceHome').append($('scanWorkspace'));restoreScanSession();updateMealScanMode();checkpoint();
 }
 $('mealScanSave').onclick=()=>{
@@ -2114,7 +2163,11 @@ $('mealScanSave').onclick=()=>{
 };
 $('mealScanCancel').onclick=()=>{if(!working){closeMealScan();$('mealScanIngredient').scrollIntoView({behavior:'smooth'});}};
 $('compareScanCancel').onclick=()=>{if(!working){closeMealScan();$('slots').scrollIntoView({behavior:'smooth'});}};
-Meal.mount({startScan:startMealScan,cancelScan:closeMealScan,index:()=>index,aliases:()=>aliases,rules:()=>rules,prefs:()=>prefs,ready:()=>dataReady,foodGroups});
+Meal.mount({startScan:kind=>openDirectInput(kind,'camera'),cancelScan:closeMealScan,index:()=>index,aliases:()=>aliases,rules:()=>rules,prefs:()=>prefs,ready:()=>dataReady,foodGroups});
+for(const [suffix,kind] of [['Ingredient','ingredient'],['Nutrition','nutrition']]){
+  $('mealAlbum'+suffix).onclick=()=>openDirectInput(kind,'album');
+  $('mealText'+suffix).onclick=()=>openDirectInput(kind,'text');
+}
 
 /* Short-lived, tab-local text recovery; photos and OCR models are never serialized. */
 function checkpoint(){
