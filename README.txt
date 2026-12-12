@@ -33,3 +33,5 @@ OCR 初始化：保留固定 PaddleOCR.js 0.4.2 與 PP-OCRv5。SDK 匯入先使�
 模型本地部署：wrangler build.command 執行 node scripts/prepare-ocr.mjs，從 PaddlePaddle 官方 Hugging Face pinned revisions 取得 ONNX/YAML、驗證權重 SHA-256 及 model_name、封裝為未壓縮 USTAR；失敗時使用 pinned TAR 鏡像且檢查整檔與內部權重雜湊。兩檔部署為 /ocr-assets/v5/det.tar 與 rec.tar；任何驗證失敗均阻止建置。執行時不再轉送外部模型，首次載入由本站下載，HTTP cache max-age 7天。SDK、OpenCC、WASM 仍使用原 CDN，非完全離線自託管。若本機測試請先 node scripts/prepare-ocr.mjs。
 
 OpenCV 實驗分支（不合併 dev/main）：固定 @techstark/opencv-js 4.10.0-release.1 由 Cloudflare 建置階段 npm pack 並部署。原圖為預設；使用者可展開前處理實驗選擇 CLAHE（灰階、2.0/8x8）、光照正規化、RGB 單通道、輕度銳化、光照+CLAHE。每次僅處理一次裁切圖，原尺寸及 OCR 參數不變。專用 Worker 45 秒超時並終止，Mat/CLAHE 於 finally 釋放；失敗用原圖，除錯記錄 CV-START/OK/FAIL 及方法、耗時、尺寸。尚未驗證實際 OpenCV WASM 建置或手機辨識效果；建置失敗不影響原分支。
+
+直接輸入：比較 A/B、營養成分表及營養標示卡片直接提供拍照、相簿、貼上文字；保留 OpenCV 實驗及原圖預設。相簿選定照片才切換掃描器，取消不清除原草稿；貼上文字直達校正欄。
