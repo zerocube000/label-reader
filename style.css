@@ -30,3 +30,6 @@ button,.button{color:var(--brand-dark)}.primary,.logo{background:var(--brand);bo
 @media(max-width:720px){nav{flex-wrap:wrap;gap:.2rem}nav button{flex:1 0 auto;min-width:0;font-size:.85rem;padding:.42rem .38rem}.home-grid{grid-template-columns:1fr;gap:.75rem}.home-feature{min-height:0;padding:1.1rem}.home-hero{border-radius:15px}.home-hero h1{font-size:clamp(1.9rem,8vw,2.75rem)}.page-heading h1{font-size:clamp(1.75rem,6.5vw,2.5rem)}.howto summary{font-size:.86rem;padding:.45rem .6rem}.footer-links{gap:.6rem}footer{flex-wrap:wrap}.feature-description{font-size:.85rem}}
 
 .logo{display:block;object-fit:contain;flex:none;background:transparent;border-radius:0}#compareInlineScanner{scroll-margin-top:1rem}#compareWorkspaceHost .card{margin-bottom:1rem}#compareInlineScanner .meal-notice{background:#fff8ed}#slots article>button+button{margin-left:.5rem;margin-top:.4rem}
+
+/* Direct input controls on comparison and nutrition cards */
+.direct-input-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem;margin:.65rem 0}.direct-input-actions button{min-width:0;padding:.65rem .25rem;white-space:nowrap;font-size:.95rem}.direct-input-actions button:disabled{opacity:.5;cursor:not-allowed}
