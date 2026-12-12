@@ -822,7 +822,7 @@ $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navi
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
-console.info('讀配料版本：20261212-opencv-direct1（PaddleOCR）');
+console.info('讀配料版本：20261212-opencv-alertfirst1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){
@@ -1045,7 +1045,7 @@ async function preprocessForOCR(canvas,method){
     const ctx=canvas.getContext('2d');
     const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
     const result=await new Promise((resolve,reject)=>{
-      worker=new Worker('./opencv-worker.js?v=20261212-opencv-direct1');
+      worker=new Worker('./opencv-worker.js?v=20261212-opencv-alertfirst1');
       timer=setTimeout(()=>reject(new Error('OpenCV timeout')),45000);
       worker.onerror=()=>reject(new Error('OpenCV worker failed'));
       worker.onmessageerror=()=>reject(new Error('OpenCV message failed'));
