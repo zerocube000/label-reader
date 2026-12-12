@@ -822,12 +822,12 @@ $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navi
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
-console.info('讀配料版本：20261212-localmodel1（PaddleOCR）');
+console.info('讀配料版本：20261212-opencv1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){
   working=busy;
-  for(const id of ['cameraOpen','album','demo','draft','samplePhoto','resetCrop','runOCR']) $(id).disabled=busy;
+  for(const id of ['cameraOpen','album','demo','draft','samplePhoto','resetCrop','runOCR','cvMethod']) $(id).disabled=busy;
   preview.setAttribute('aria-disabled',String(busy));
   for(const id of ['mealScanCancel','compareScanCancel','mealScanIngredient','mealScanNutrition','mealReset','mealEvaluate']) $(id).disabled=busy;
   if(!busy)Meal.refresh();
@@ -835,6 +835,7 @@ function setScanBusy(busy){
   enable();
 }
 function clearImage(){
+  $('cvPreviewBox').hidden=true;$('cvPreview').width=1;$('cvPreview').height=1;
   if(imageURL) URL.revokeObjectURL(imageURL);
   imageURL='';$('photo').hidden=true;$('photo').removeAttribute('src');
   preview.hidden=true;preview.width=1;preview.height=1;
@@ -1032,6 +1033,42 @@ async function releasePaddle(){
   const previous=paddlePromise;paddlePromise=null;
   if(previous){try{const ocr=await previous;await ocr.dispose();debug('OCR-RELEASED');}catch(e){debug('OCR-RELEASE-FAIL',{error:e?.name||'Error'});console.warn('OCR disposal failed',e?.name);}}
 }
+// A short-lived dedicated worker isolates OpenCV's WASM heap from the OCR runtime.
+async function preprocessForOCR(canvas,method){
+  if(method==='original')return;
+  const start=performance.now();
+  debug('CV-START',{method,width:canvas.width,height:canvas.height});
+  let worker,timer;
+  try{
+    $('ocrStatus').textContent='正在準備 OpenCV 影像前處理…';
+    const ctx=canvas.getContext('2d');
+    const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+    const result=await new Promise((resolve,reject)=>{
+      worker=new Worker('./opencv-worker.js?v=20261212-opencv1');
+      timer=setTimeout(()=>reject(new Error('OpenCV timeout')),45000);
+      worker.onerror=()=>reject(new Error('OpenCV worker failed'));
+      worker.onmessageerror=()=>reject(new Error('OpenCV message failed'));
+      worker.onmessage=e=>e.data?.ok?resolve(e.data):reject(new Error('OpenCV '+(e.data?.code||'processing failed')));
+      worker.postMessage({method,width:canvas.width,height:canvas.height,buffer:pixels.data.buffer},[pixels.data.buffer]);
+    });
+    if(result.width!==canvas.width||result.height!==canvas.height||result.buffer.byteLength!==canvas.width*canvas.height*4)throw Error('invalid output size');
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(result.buffer),result.width,result.height),0,0);
+    debug('CV-OK',{method,elapsed:Math.round(performance.now()-start),width:canvas.width,height:canvas.height});
+    return method;
+  }catch(e){
+    debug('CV-FAIL',{method,error:e?.name||'Error',reason:/timeout/.test(e?.message||'')?'timeout':'worker-or-processing'});
+    // The source canvas is unchanged until a valid worker result is available.
+    return 'fallback-original';
+  }finally{clearTimeout(timer);if(worker)worker.terminate();}
+}
+function showCVPreview(canvas,method){
+  const target=$('cvPreview'),ratio=Math.min(1,480/Math.max(canvas.width,canvas.height));
+  target.width=Math.max(1,Math.round(canvas.width*ratio));target.height=Math.max(1,Math.round(canvas.height*ratio));
+  target.getContext('2d').drawImage(canvas,0,0,target.width,target.height);
+  $('cvPreviewCaption').textContent='本次送入 OCR：'+({original:'原圖',clahe:'CLAHE',light:'光照正規化',red:'R 通道',green:'G 通道',blue:'B 通道',sharp:'輕度銳化',combined:'光照＋CLAHE','fallback-original':'前處理失敗，使用原圖'}[method]||method)+'（縮小預覽）';
+  $('cvPreviewBox').hidden=false;
+}
+
 $('runOCR').onclick=async()=>{
   if(working||!imageURL||drag)return;
   if($('draft').value.trim()&&!window.confirm('重新辨識會取代目前的校正文字，是否繼續？'))return;
@@ -1044,7 +1081,9 @@ $('runOCR').onclick=async()=>{
     cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(r.w*scale));cv.height=Math.max(1,Math.round(r.h*scale));
     const ctx=cv.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);
     ctx.drawImage($('photo'),r.x,r.y,r.w,r.h,0,0,cv.width,cv.height);
-    debug('OCR-PREPARE-OK',{width:cv.width,height:cv.height});phase='load';const ocr=await getPaddle();phase='predict';debug('OCR-PREDICT',{width:cv.width,height:cv.height,detLimit:Math.min(iosDevice?1600:2560,Math.max(cv.width,cv.height))});
+    const requestedMethod=$('cvMethod').value;
+    const appliedMethod=await preprocessForOCR(cv,requestedMethod)||'original';
+    showCVPreview(cv,appliedMethod);debug('OCR-PREPARE-OK',{width:cv.width,height:cv.height,method:appliedMethod});phase='load';const ocr=await getPaddle();phase='predict';debug('OCR-PREDICT',{width:cv.width,height:cv.height,detLimit:Math.min(iosDevice?1600:2560,Math.max(cv.width,cv.height))});
     $('ocrStatus').textContent='正在辨識文字…';
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     const [result]=await ocr.predict(cv,{textDetLimitSideLen:Math.min(iosDevice?1600:2560,Math.max(cv.width,cv.height)),textDetLimitType:'max',textRecScoreThresh:0});
@@ -1884,7 +1923,7 @@ if(mealScanKind!=='nutrition') finalText = repairIngredientPunctuation(finalText
     debug(text?'OCR-OK':'OCR-EMPTY',{characters:text?.length||0});
     if(text){
       $('draft').value=text;$('analysisStatus').textContent=mealScanKind==='nutrition'?'請核對營養項目、欄位、數值、小數點及單位，再收錄。':'請逐字核對原包裝，包含裁切範圍外的過敏原警語，再確認分析。';
-      $('ocrStatus').textContent='辨識完成，請核對文字。';
+      $('ocrStatus').textContent=(appliedMethod==='fallback-original'?'前處理失敗，已使用原圖。':'')+'辨識完成，請核對文字。';
     }else $('ocrStatus').textContent='未讀到文字，原有文字未變更。請調整裁切範圍或重拍。';
   }catch(e){
     $('ocrStatus').textContent=phase==='load'?'辨識資源初始化失敗，請換網路或重新整理後重試；也可直接貼上文字。請展開頁尾除錯資訊。':phase==='prepare'?'照片前處理失敗，請重新選取照片或縮小裁切範圍。':'辨識失敗，請重試、調整範圍或貼上文字。原有文字未變更。';

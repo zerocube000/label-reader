@@ -8,6 +8,6 @@
   "previews": {},
   "main": "ocr-relay.mjs",
   "build": {
-    "command": "node scripts/prepare-ocr.mjs"
+    "command": "node scripts/prepare-ocr.mjs && node scripts/prepare-opencv.mjs"
   }
 }

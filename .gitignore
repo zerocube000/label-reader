@@ -2,3 +2,6 @@ ocr-assets/v5/*.tar
 ocr-assets/v5/manifest.json
 ocr-assets/v5/LICENSE.txt
 ocr-assets/v5/*.tmp
+
+vendor/opencv-4.10.0.js
+vendor/LICENSE-opencv.txt
