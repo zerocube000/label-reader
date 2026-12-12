@@ -115,6 +115,8 @@ const Meal=(()=>{
      for(const row of rows){const value=String(row['使用食品範圍及限量']||'').replace(/<br\s*\/?>/gi,'\n');if(value)detail.append(el('p',value,'pre'));}
      detail.append(anchor('食品添加物法規','https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=L0040084'));target.append(detail);
    }
+   const vitaminRefs=Labels.vitaminReferences(Labels.splitIngredientTokens(parsed.section.body),idx);
+   if(vitaminRefs.length){target.append(el('h3','維生素類別（化學形式待核對）'));for(const ref of vitaminRefs){const detail=el('details');detail.append(el('summary',ref.name),el('p','原文：'+[...ref.originals].join('；')),el('p','相關品名示例：'+[...ref.examples].join('、')),el('p','不能推定實際化學形式或用途。','hint'));target.append(detail);}}
    if(parsed.unresolved.length){target.append(el('h3','待核對配料'));for(const item of parsed.unresolved)target.append(el('p',item.text+'｜'+item.reason,'meal-warning'));}
    target.append(el('h3','個人警示與包裝原句'));
    const prefs=ctx.prefs(),rules=ctx.rules(),phrases=Labels.alertPhrases(ingredient);let hits=0;

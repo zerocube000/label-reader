@@ -167,9 +167,9 @@ const cleanedBody = ingredientSection.body
 
   .trim();
 
-const tokens = Labels.ingredients(
-  '成分：' + cleanedBody
-);
+const tokens = Labels.splitIngredientTokens(cleanedBody);
+const vitaminRefs=Labels.vitaminReferences(tokens,index);
+if(!ingredientSection.body){report.append(node('p','尚未擷取到成分表：'+(ingredientSection.reason||'成分標題後沒有文字。')+' 請核對標題或重新裁切。','hint'));}
 
 
 // 4. 第一階段：原本的完整詞彙比對
@@ -178,9 +178,7 @@ const unmatchedTokens = [];
 
 for (const token of tokens) {
 
-  const matched = index.get(
-    Labels.clean(token)
-  );
+  const matched = index.get(Labels.clean(token));
 
   if (matched && matched.size) {
 
@@ -805,7 +803,16 @@ if (candidateRecords.size > 0) {
   const sourceLine=node('p',undefined,'hint');
   sourceLine.append('資料擷取於 '+sourceDate+'。適用範圍須核對食品類別、實際用量與生效日。 ',link('食藥署開放資料',source),' · ',link('法規及生效日',law));
   report.append(sourceLine);
-  shareText='讀配料｜已確認標示\n'+confirmed+'\n\n'+messages.join('\n\n')+'\n\n添加物對照：'+([...new Set([...records.keys()].map(r=>r['中文品名']))].join('、')||'未比對到')+'\n'+law;
+  if(vitaminRefs.length){
+    report.append(node('h3','維生素類別（化學形式待核對）'));
+    for(const ref of vitaminRefs){
+      const detail=node('details');detail.append(node('summary',ref.name+'（未指定化學形式）'),node('p','原文：'+[...ref.originals].join('；')),node('p','資料庫中明確標示此維生素的相關品名示例：'+[...ref.examples].join('、')),node('p','僅提示維生素類別，不能推定實際添加物形式或用途。','hint'));report.append(detail);
+    }
+  }
+  const exactNames=[...new Set([...records.keys()].map(r=>r['中文品名']))];
+  const possibleNames=[...candidateRecords.keys()];
+  debug('ADD-ANALYSIS',{hasHeader:ingredientSection.hasHeader,characters:ingredientSection.body.length,tokens:tokens.length,matched:exactNames.length,candidates:possibleNames.length,vitamins:vitaminRefs.length});
+  shareText='讀配料｜已確認標示\n'+confirmed+'\n\n'+messages.join('\n\n')+'\n\n添加物對照（完整品名／別名）：'+(exactNames.join('、')||'未比對到')+(possibleNames.length?'\n疑似添加物（待核對）：'+possibleNames.join('、'):'')+(vitaminRefs.length?'\n維生素類別（化學形式待核對）：'+vitaminRefs.map(r=>r.name).join('、'):'')+'\n'+law;
 }
 $('confirm').onclick=()=>{if(mealScanKind)return;confirmed=$('draft').value.trim(); if(!confirmed)return; render(); $('result').hidden=false; $('result').scrollIntoView({behavior:'smooth'});};
 async function copy(){
@@ -817,7 +824,7 @@ $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navi
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
-console.info('讀配料版本：20261213-allergen1（PaddleOCR）');
+console.info('讀配料版本：20261213-additivefix1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){

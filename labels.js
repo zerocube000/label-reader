@@ -140,7 +140,7 @@ const Labels = (() => {
       .replace(/(?<=[\p{Script=Han}])\s+(?=[\p{Script=Han}])/gu,'');
   }
   // Keep the original excerpt, including the original OCR spelling.
-  const startPattern=/(?:^|[\n。；;])\s*(?:成[ \t]*分|配[ \t]*料|內容物|内容物|原料|ingredients)\s*(?:[（(][^）)\n]{1,30}[）)])?\s*[:：]/i;
+  const startPattern=/(?:^|[\n。；;·•‧．.，,、])\s*(?:成[ \t]*分|配[ \t]*料|內容物|内容物|原料|ingredients)\s*(?:[（(][^）)\n]{1,30}[）)])?\s*[:：]/i;
   const stopPattern=/過敏原|过敏原|過敏資訊|过敏资讯|本(?:產|产|商)品(?:含|可能|亦|不含|未含|生產|生产)|本品(?:含|可能|不含)|本(?:產|产)線|本(?:廠|厂)|(?:同一|共用)(?:產線|生产线|生產線|設備|设备|廠房)|可能含有|營養標示|营养标示|營養模示|[學堂Y]養標示|營養成分(?:表|標示)|nutrition\s*facts|每\s*(?:一\s*)?份\s*量|本包[裝装]\s*含|每\s*100\s*(?:公克|克|毫升|g\b|ml\b)|(?:^|[\n、，,；;。])\s*(?:熱量|热量|蛋白[質质]|脂肪|飽和脂肪|反式脂肪|碳水化合物|糖|鈉|钠|糖醇|膳食纖維|膳食纤维)\s*[:：]?\s*(?:\d|[<＜])|(?:^|\n)\s*(?:熱量|热量|蛋白[質质]|脂肪|飽和脂肪|反式脂肪|碳水化合物|糖醇|鈉|钠|膳食纖維)\s*(?=\n|$)|請勿吞食|全素可食|苯?酮尿症患者|有效日期|有效期限|保存方法|保存期限|保存條件|消費者服務專線|消費者服務|國內負責廠商|製造商|製造廠|進口商|進口業者|原產地|原产地|淨重|净重|浄重|內容量|品名\s*[:：]|商品名稱\s*[:：]|地址\s*[:：]|電話\s*[:：]|allergens?\s*:|may contain|\bcontains\s*:/im;
   function extractIngredientBody(raw,{allowBare=false}={}) {
     raw=String(raw||'');
@@ -152,9 +152,37 @@ const Labels = (() => {
     if(!start&&(stop||/(?:品名|廠商|地址|營養|保存|有效|原產地|淨重|讀配料)\s*[:：｜]?/.test(raw)))return {body:'',hasHeader:false,reason:'未能從完整標示定位成分表。'};
     return {body:(stop?rest.slice(0,stop.index):rest).trim(),hasHeader:!!start,stop:stop?.[0]?.trim()||'',reason:''};
   }
+  // ASCII periods from OCR can separate ingredients; preserve decimal points.
+  function splitIngredientTokens(body){
+    return String(body||'').split(/[、，,；;。．·•‧()（）【】\[\]：:\n]+|(?<!\d)\.|\.(?!\d)/u).map(s=>s.trim()).filter(Boolean);
+  }
+  // A generic vitamin declaration does not identify its exact chemical form.
+  function vitaminReferences(tokens,index){
+    const refs=new Map(),available=new Map();
+    for(const rows of index.values())for(const row of rows){
+      const name=row['中文品名']||'';
+      if(!/營養添加劑|抗氧化劑|著色劑/.test(row['類別']||''))continue;
+      for(const hit of name.normalize('NFKC').matchAll(/維生素\s*([A-K](?:\d{1,2})?)(?![A-Z0-9])/gi)){
+        const key=hit[1].toUpperCase();
+        if(!available.has(key))available.set(key,new Set());
+        available.get(key).add(name);
+      }
+    }
+    for(const token of tokens){
+      const text=token.normalize('NFKC').trim();
+      // Whole generic declaration or one followed by an OCR-glued D/L chemical name.
+      const hit=text.match(/^(?:維生素|vitamin)\s*([A-K](?:\d{1,2})?)(?=$|\s*(?:[DL]{1,2}[-‐‑‒–—−]?\p{Script=Han}|維生素))/iu);
+      if(!hit)continue;
+      const key=hit[1].toUpperCase();
+      if(!available.has(key))continue;
+      if(!refs.has(key))refs.set(key,{name:'維生素'+key,originals:new Set(),examples:available.get(key)});
+      refs.get(key).originals.add(token);
+    }
+    return [...refs.values()];
+  }
   function ingredients(raw) {
     const {body}=extractIngredientBody(raw,{allowBare:true});
-    return [...new Set(body.split(/[、，,；;。．·•‧()（）【】\[\]：:\n]+/u).map(s=>s.trim()).filter(Boolean))];
+    return [...new Set(splitIngredientTokens(body))];
   }
   function compareDictionary(index) {
     const dict=new Map(), buckets=new Map();
@@ -213,7 +241,7 @@ const Labels = (() => {
       }
       return dp[0]&&dp[0].ways===1?dp[0].parts:null;
     }
-    const tokenList=section.body.split(/[、，,；;。．·•‧()（）【】\[\]：:\n]+/u).map(x=>x.trim()).filter(Boolean);
+    const tokenList=splitIngredientTokens(section.body);
     for(const token of tokenList){
       if(/^(?:甜味劑|抗氧化劑|防腐劑|乳化劑|著色劑|調味劑|膨脹劑|品質改良劑)$/.test(token))continue;
       if(/^(?:熱量|蛋白[質质]|脂肪|飽和脂肪|反式脂肪|碳水化合物|糖醇|鈉|钠|膳食纖維|每份|每100.*)$/.test(token)||/^(?:\d+(?:\.\d+)?\s*(?:公克|毫克|大卡|毫升|kcal|mg|g|ml)\s*)+$/i.test(token)){
@@ -304,6 +332,6 @@ const Labels = (() => {
     return '包裝文字（請核對）';
   }
 
-  return {csv,clean,pattern,ranges,alertRanges,alertPhrases,alertContext,mergeAlertRanges,ingredients,compare,compareDetailed,extractIngredientBody,additiveKey,commonIngredients,categoryWords,protectedOCRWords};
+  return {csv,clean,pattern,ranges,splitIngredientTokens,vitaminReferences,alertRanges,alertPhrases,alertContext,mergeAlertRanges,ingredients,compare,compareDetailed,extractIngredientBody,additiveKey,commonIngredients,categoryWords,protectedOCRWords};
 })();
 if (typeof module !== 'undefined') module.exports = Labels;
