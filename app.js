@@ -822,7 +822,7 @@ $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navi
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
-console.info('讀配料版本：20261212-ocrfix1（PaddleOCR）');
+console.info('讀配料版本：20261212-modelroute1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){
@@ -995,25 +995,37 @@ async function loadOCRSDK(importModule=(url)=>import(url)){
   }
   throw last||new Error('SDK load failed');
 }
+// Same-origin model URLs avoid the phone's direct connection to the upstream host.
+let preferredModelRoute='relay';
+function modelOptions(route){
+  if(route==='direct')return {};
+  return {textDetectionModelName:'PP-OCRv5_mobile_det',
+    textRecognitionModelName:'PP-OCRv5_mobile_rec',
+    textDetectionModelAsset:{url:location.origin+'/ocr-assets/v5/det.tar'},
+    textRecognitionModelAsset:{url:location.origin+'/ocr-assets/v5/rec.tar'}};
+}
 async function initializePaddle(loadSDK=loadOCRSDK){
   $('ocrStatus').textContent='正在載入文字辨識程式…';
   const {PaddleOCR,index,source}=await loadSDK();
-  const backends=preferWasm?['wasm']:['auto','wasm'];
+  const routes=preferredModelRoute==='relay'?['relay','direct']:['direct','relay'];
   let last;
-  for(const backend of backends){
-    debug('OCR-MODEL-START',{source,backend});
-    $('ocrStatus').textContent=backend==='wasm'?'正在準備相容模式辨識模型…':'正在準備文字辨識模型…';
-    try{
-      const ocr=await PaddleOCR.create({lang:'ch',ocrVersion:'PP-OCRv5',...(iosDevice||backend==='wasm'?{textDetectionBatchSize:1,textRecognitionBatchSize:1}:{}),ortOptions:{backend,numThreads:1}});
-      preferWasm=backend==='wasm';debug('OCR-MODEL-READY',{source,backend});return ocr;
-    }catch(e){
-      last=e;debug('OCR-MODEL-FAIL',{source,backend,...ocrFailureDetail(e)});
-      if(backend==='auto')debug('OCR-BACKEND-FALLBACK',{backend:'wasm'});
+  for(const route of routes){
+    const backends=preferWasm?['wasm']:['auto','wasm'];
+    for(const backend of backends){
+      debug('OCR-MODEL-START',{source,backend,route});
+      $('ocrStatus').textContent=route==='relay'?'正在從讀配料網站準備辨識模型…':'正在嘗試原始模型來源…';
+      try{
+        const ocr=await PaddleOCR.create({lang:'ch',ocrVersion:'PP-OCRv5',...modelOptions(route),...(iosDevice||backend==='wasm'?{textDetectionBatchSize:1,textRecognitionBatchSize:1}:{}),ortOptions:{backend,numThreads:1}});
+        preferWasm=backend==='wasm';preferredModelRoute=route;debug('OCR-MODEL-READY',{source,backend,route});return ocr;
+      }catch(e){
+        last=e;const info=ocrFailureDetail(e);
+        debug('OCR-MODEL-FAIL',{source,backend,route,...info});
+        if(['fetch','http','cors','model-resource'].includes(info.reason)){debug('OCR-ROUTE-FALLBACK',{route});break;}
+        if(backend==='auto')debug('OCR-BACKEND-FALLBACK',{backend:'wasm',route});
+      }
     }
   }
-  // On the next explicit user retry prefer the other SDK distribution.
-  // Do not keep initializing models indefinitely within the same scan.
-  preferredSDK=1-index;preferWasm=true;
+  preferredSDK=1-index;preferredModelRoute='relay';
   throw last||new Error('Model initialization failed');
 }
 async function getPaddle(){

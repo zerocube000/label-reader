@@ -1,5 +1,5 @@
-const CACHE_NAME="label-reader-20261212-ocrfix1";
-const VERSION="20261212-ocrfix1";
+const CACHE_NAME="label-reader-20261212-modelroute1";
+const VERSION="20261212-modelroute1";
 const APP_SHELL=["./","./index.html","./style.css?v="+VERSION,"./diagnostics.js?v="+VERSION,"./app.js?v="+VERSION,"./labels.js?v="+VERSION,"./pwa.js?v="+VERSION,"./nutrition.js?v="+VERSION,"./assessment.js?v="+VERSION,"./meal.js?v="+VERSION,"./manifest.webmanifest?v="+VERSION,"./icons/brand-orange.svg","./icons/brand-orange-192.png","./icons/brand-orange-512.png","./icons/brand-orange-maskable-512.png","./icons/apple-touch-orange-180.png"];
 self.addEventListener("install",event=>{
   event.waitUntil((async()=>{
@@ -22,7 +22,7 @@ self.addEventListener("activate",event=>{
 self.addEventListener("fetch",event=>{
   const request=event.request,url=new URL(request.url);
   if(request.method!=="GET"||url.origin!==self.location.origin)return;
-  if(url.pathname.endsWith("/service-worker.js"))return;
+  if(url.pathname.endsWith("/service-worker.js")||url.pathname.startsWith("/ocr-assets/"))return; // HTTP cache handles large streamed assets.
   const networkFirst=request.mode==="navigate"||/\.(js|css|html|json|csv|txt|webmanifest)$/.test(url.pathname);
   event.respondWith((async()=>{
     const cache=await caches.open(CACHE_NAME);
