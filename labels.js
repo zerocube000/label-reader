@@ -272,8 +272,8 @@ const Labels = (() => {
     // Avoid the most common known lookalikes. Never suppress explicit egg/fish names
     // outside those spans. All remaining hits still need human confirmation.
     const exclusions={
-      '蛋過敏':['蛋白質','蛋白酶','乳蛋白','大豆蛋白','植物蛋白','豌豆蛋白','小麥蛋白','米蛋白','魚蛋白','肉蛋白','膠原蛋白','水解蛋白','酪蛋白','乳清蛋白','蛋白糖','蛋白質含量'],
-      '魚類過敏':['章魚','魷魚','鱿鱼','墨魚','魚腥草','鱷魚','鰐魚','木魚','魚眼','魚骨圖'],
+      '蛋過敏':['蛋白質','蛋白酶','乳蛋白','大豆蛋白','植物蛋白','豌豆蛋白','小麥蛋白','米蛋白','魚蛋白','肉蛋白','膠原蛋白','水解蛋白','酪蛋白','乳清蛋白','蛋白質含量'],
+      '魚類過敏':['章魚','魷魚','鱿鱼','墨魚','魚腥草','鱷魚','鰐魚','魚骨圖'],
       '芝麻過敏':['芝麻葉']
     };
     const excluded=exclusions[name]||[];
