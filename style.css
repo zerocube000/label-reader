@@ -34,3 +34,5 @@ button,.button{color:var(--brand-dark)}.primary,.logo{background:var(--brand);bo
 .live-camera{border:1px solid var(--line);border-radius:12px;padding:.8rem;margin:0 0 1rem;background:#fff8ed}.live-camera h3{margin:0 0 .5rem}.live-camera video{display:block;width:100%;max-height:65vh;object-fit:contain;background:#211a12;border-radius:9px}.live-camera p{margin:.6rem 0}.live-camera .actions{gap:.5rem}.live-camera .actions button{flex:1 0 auto}
 
 #recoveryNotice p{margin:.2rem 0 .7rem}
+
+.debug-panel{margin:1.2rem 0}.debug-panel summary{cursor:pointer;font-weight:650}.debug-panel pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font:12px/1.5 ui-monospace,monospace;background:#fff7e8;border:1px solid var(--line);border-radius:8px;padding:.7rem;margin:.7rem 0;user-select:text}.debug-panel .actions{flex-wrap:wrap}

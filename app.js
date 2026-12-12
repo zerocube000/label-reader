@@ -24,12 +24,13 @@ const iosDevice=/iPad|iPhone|iPod/i.test(navigator.userAgent)||(navigator.platfo
 let activePage='home',scanPhase='',sessionReady=false;
 const recoveryKey='label-reader.session.v1',recoveryTTL=2*60*60*1000;
 const slots = {A:'', B:''};
+const debug=(code,detail={})=>window.LabelDebug?.record(code,{page:activePage,mode:mealScanKind||'normal',...detail});
 function persist() {
   try { localStorage.setItem(storeKey, JSON.stringify(prefs)); }
   catch { $('wordStatus').textContent = '此瀏覽器無法儲存，設定僅於本次開啟有效。'; }
 }
 function page(id) {
-  activePage=id;
+  activePage=id;debug('PAGE');
   for (const el of document.querySelectorAll('.page')) el.hidden = el.id !== id;
   for (const btn of document.querySelectorAll('nav [data-page]')) {
     if (btn.dataset.page === id) btn.setAttribute('aria-current','page');
@@ -109,7 +110,7 @@ async function loadData() {
       index.get(k).add(row);
     }
   }
-  dataReady=true; prefUI(); enable(); drawCompare(); Meal.refresh();
+  dataReady=true; debug('DATA-READY'); prefUI(); enable(); drawCompare(); Meal.refresh();
   if(confirmed){render();$('result').hidden=false;}
 }
 function enable(){ $('confirm').disabled=!dataReady || working || !!mealScanKind || !$('draft').value.trim(); $('mealScanSave').disabled=working||!dataReady||!mealScanKind||!$('draft').value.trim(); }
@@ -821,12 +822,12 @@ $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navi
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
-console.info('讀配料版本：20261212-ios1（PaddleOCR）');
+console.info('讀配料版本：20261212-debug1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){
   working=busy;
-  for(const id of ['cameraOpen','camera','album','demo','draft','samplePhoto','resetCrop','runOCR']) $(id).disabled=busy;
+  for(const id of ['cameraOpen','album','demo','draft','samplePhoto','resetCrop','runOCR']) $(id).disabled=busy;
   preview.setAttribute('aria-disabled',String(busy));
   for(const id of ['mealScanCancel','compareScanCancel','mealScanIngredient','mealScanNutrition','mealReset','mealEvaluate']) $(id).disabled=busy;
   if(!busy)Meal.refresh();
@@ -932,7 +933,7 @@ window.addEventListener('resize',drawCrop);
 $('resetCrop').onclick=()=>{crop={x:0,y:0,w:1,h:1};drawCrop();};
 async function scan(file){
   if(!file||working)return;
-  setScanBusy(true);invalidate();$('draft').value='';clearImage();scanPhase='image';checkpoint();
+  setScanBusy(true);invalidate();$('draft').value='';clearImage();scanPhase='image';debug('IMG-START',{bytes:file.size||0,mime:file.type||'unknown'});checkpoint();
   $('analysisStatus').textContent='請先辨識或輸入標示文字，再確認分析。';
   $('ocrStatus').textContent='正在載入照片…';
   try{
@@ -945,15 +946,17 @@ async function scan(file){
       if(img.complete&&img.naturalWidth){img.onload=null;img.onerror=null;resolve();}
     });
     if(!img.naturalWidth||!img.naturalHeight)throw Error('invalid image');
+    debug('IMG-READY',{width:img.naturalWidth,height:img.naturalHeight});
     const ratio=Math.min(1,(iosDevice?960:1200)/Math.max(img.naturalWidth,img.naturalHeight));
     preview.width=Math.max(1,Math.round(img.naturalWidth*ratio));preview.height=Math.max(1,Math.round(img.naturalHeight*ratio));
     preview.hidden=false;$('cropControls').hidden=false;$('stage').classList.add('editing-photo');
     drawCrop();$('ocrStatus').textContent='可直接拖曳框線調整範圍，再按「辨識文字」。';
-  }catch(e){clearImage();$('ocrStatus').textContent='無法讀取照片，請改選清楚的 JPG／PNG。';console.error(e);}
+  }catch(e){clearImage();$('ocrStatus').textContent='無法讀取照片，請改選清楚的 JPG／PNG。';debug('IMG-FAIL',{error:e?.name||'Error'});console.error(e);}
   finally{scanPhase='';setScanBusy(false);checkpoint();}
 }
 async function getPaddle(){
   if(!paddlePromise){
+    debug('OCR-MODEL-START',{backend:iosDevice?'wasm':'auto'});
     paddlePromise=(async()=>{
       const {PaddleOCR}=await import('https://cdn.jsdelivr.net/npm/@paddleocr/paddleocr-js@0.4.2/+esm');
       return PaddleOCR.create({lang:'ch',ocrVersion:'PP-OCRv5',...(iosDevice?{textDetectionBatchSize:1,textRecognitionBatchSize:1}:{}),ortOptions:{backend:iosDevice?'wasm':'auto',numThreads:1}});
@@ -963,12 +966,12 @@ async function getPaddle(){
 }
 async function releasePaddle(){
   const previous=paddlePromise;paddlePromise=null;
-  if(previous){try{const ocr=await previous;await ocr.dispose();}catch(e){console.warn('OCR disposal failed',e?.name);}}
+  if(previous){try{const ocr=await previous;await ocr.dispose();debug('OCR-RELEASED');}catch(e){debug('OCR-RELEASE-FAIL',{error:e?.name||'Error'});console.warn('OCR disposal failed',e?.name);}}
 }
 $('runOCR').onclick=async()=>{
   if(working||!imageURL||drag)return;
   if($('draft').value.trim()&&!window.confirm('重新辨識會取代目前的校正文字，是否繼續？'))return;
-  setScanBusy(true);invalidate();scanPhase='ocr';checkpoint();
+  setScanBusy(true);invalidate();scanPhase='ocr';debug('OCR-START',{ios:iosDevice});checkpoint();
   $('ocrStatus').textContent=paddlePromise?'正在準備文字辨識…':'首次使用需下載辨識模型，請保持網路連線。';
   let phase='load',cv;
   try{
@@ -977,11 +980,12 @@ $('runOCR').onclick=async()=>{
     cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(r.w*scale));cv.height=Math.max(1,Math.round(r.h*scale));
     const ctx=cv.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);
     ctx.drawImage($('photo'),r.x,r.y,r.w,r.h,0,0,cv.width,cv.height);
-    const ocr=await getPaddle();phase='predict';
+    const ocr=await getPaddle();phase='predict';debug('OCR-PREDICT',{width:cv.width,height:cv.height,detLimit:Math.min(iosDevice?1600:2560,Math.max(cv.width,cv.height))});
     $('ocrStatus').textContent='正在辨識文字…';
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     const [result]=await ocr.predict(cv,{textDetLimitSideLen:Math.min(iosDevice?1600:2560,Math.max(cv.width,cv.height)),textDetLimitType:'max',textRecScoreThresh:0});
     if(!Array.isArray(result?.items))throw Error('Invalid OCR result');
+    debug('OCR-RAW',{boxes:result.items.length});
     // ===== OCR 文字版面重組開始 =====
 
 const text = (function rebuildOCRText(items) {
@@ -1782,6 +1786,7 @@ for (const word of protectedOCRWords) {
 
   console.log('配料斷詞詞庫數量：', dictionary.size);
 
+  debug('OCR-PUNCT',{dictionary:dictionary.size,changes:changes.length});
   console.log('標點修復數量：', changes.length);
 
   console.table(changes);
@@ -1796,6 +1801,7 @@ if(mealScanKind!=='nutrition') finalText = repairIngredientPunctuation(finalText
 
 // ===== 食品配料標點符號修復結束 =====
   // 開發用除錯資訊，不顯示於使用者介面
+  debug('OCR-LAYOUT',{boxes:boxes.length,unplaced:unplaced.length,medianHeight:Math.round(h*100)/100,columnSplit:split===null?null:Math.round(split*100)/100,layout:split===null?'single':'double'});
   console.log('OCR 版面分析', {
     detectedBoxes: boxes.length,
     unplacedBoxes: unplaced.length,
@@ -1811,12 +1817,14 @@ if(mealScanKind!=='nutrition') finalText = repairIngredientPunctuation(finalText
 })(result.items);
 
 // ===== OCR 文字版面重組結束 =====
+    debug(text?'OCR-OK':'OCR-EMPTY',{characters:text?.length||0});
     if(text){
       $('draft').value=text;$('analysisStatus').textContent=mealScanKind==='nutrition'?'請核對營養項目、欄位、數值、小數點及單位，再收錄。':'請逐字核對原包裝，包含裁切範圍外的過敏原警語，再確認分析。';
       $('ocrStatus').textContent='辨識完成，請核對文字。';
     }else $('ocrStatus').textContent='未讀到文字，原有文字未變更。請調整裁切範圍或重拍。';
   }catch(e){
     $('ocrStatus').textContent=phase==='load'?'辨識模型載入失敗，請確認網路連線後重試；也可直接貼上文字。':'辨識失敗，請重試、調整範圍或貼上文字。原有文字未變更。';
+    debug(phase==='load'?'OCR-LOAD-FAIL':'OCR-PREDICT-FAIL',{error:e?.name||'Error'});
     console.error('PaddleOCR '+phase,e);
     if(phase==='predict')await releasePaddle();
   }finally{
@@ -1837,7 +1845,6 @@ function stopLiveCamera(){
   if(liveStream){for(const track of liveStream.getTracks())track.stop();liveStream=null;}
   cameraVideo.pause();cameraVideo.srcObject=null;cameraVideo.hidden=true;
   $('liveCamera').hidden=true;$('stage').hidden=false;$('cameraTake').disabled=true;
-  $('cameraNative').disabled=false;
   setScanBusy(false);
 }
 function cameraError(error){
@@ -1845,10 +1852,10 @@ function cameraError(error){
     NotAllowedError:'未取得相機權限。請在瀏覽器的網站設定允許相機，或使用手機相機拍攝後從相簿選圖。',
     NotFoundError:'找不到可使用的相機。請改用相簿選圖。',
     NotReadableError:'相機目前無法使用，可能正被其他 App 占用。請關閉其他相機 App 後重試。',
-    OverconstrainedError:'裝置不支援要求的相機設定。可改用系統拍照。',
+    OverconstrainedError:'裝置不支援要求的相機設定。請先用手機相機拍攝，再從相簿選圖。',
     SecurityError:'瀏覽器安全設定限制相機。請使用 HTTPS 網址或改用相簿選圖。'
   };
-  return messages[error?.name]||'目前瀏覽器無法開啟即時相機。可使用系統拍照，或先用手機相機拍攝後從相簿選圖。';
+  return messages[error?.name]||'目前瀏覽器無法開啟即時相機。請先用手機相機拍攝，再從相簿選圖。';
 }
 function syncCameraReady(){
   $('cameraTake').disabled=!cameraActive||cameraCapturing||!liveStream||cameraVideo.readyState<2||!cameraVideo.videoWidth||!cameraVideo.videoHeight;
@@ -1857,19 +1864,20 @@ cameraVideo.addEventListener('loadeddata',syncCameraReady);
 cameraVideo.addEventListener('canplay',syncCameraReady);
 async function openLiveCamera(){
   if(working||cameraActive)return;
-  cameraActive=true;const ticket=++cameraEpoch;
+  cameraActive=true;const ticket=++cameraEpoch;debug('CAM-REQUEST');
   setScanBusy(true);$('liveCamera').hidden=false;$('stage').hidden=true;
   $('cameraTake').disabled=true;$('cameraStatus').textContent='正在開啟相機，請允許相機權限。';
   if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){
-    $('cameraStatus').textContent='目前瀏覽器或網址不支援即時相機，請使用下方系統拍照，或取消後從相簿選圖。';return;
+    debug('CAM-UNSUPPORTED',{secure:window.isSecureContext});
+    $('cameraStatus').textContent='目前瀏覽器或網址不支援即時相機，請取消後，先用手機相機拍攝，再從相簿選圖。';return;
   }
   try{
     const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:iosDevice?1920:2560},height:{ideal:iosDevice?1440:1920}}});
     if(!cameraActive||ticket!==cameraEpoch){for(const track of stream.getTracks())track.stop();return;}
-    liveStream=stream;
+    liveStream=stream;debug('CAM-GRANTED');
     for(const track of stream.getVideoTracks())track.addEventListener('ended',()=>{
       if(!cameraActive||ticket!==cameraEpoch)return;
-      $('cameraStatus').textContent='相機已停止，請取消後重新拍照或使用系統拍照。';
+      debug('CAM-ENDED');$('cameraStatus').textContent='相機已停止，請取消後重新拍照，或從相簿選圖。';
       $('cameraTake').disabled=true;cameraVideo.hidden=true;
     },{once:true});
     cameraVideo.muted=true;cameraVideo.playsInline=true;cameraVideo.srcObject=stream;cameraVideo.hidden=false;
@@ -1881,12 +1889,12 @@ async function openLiveCamera(){
     if(liveStream){for(const track of liveStream.getTracks())track.stop();liveStream=null;}
     cameraVideo.srcObject=null;cameraVideo.hidden=true;$('cameraTake').disabled=true;
     $('cameraStatus').textContent=cameraError(e);
-    console.warn('Live camera unavailable',e?.name);
+    debug('CAM-FAIL',{error:e?.name||'Error'});console.warn('Live camera unavailable',e?.name);
   }
 }
 async function captureLiveCamera(){
   if(!cameraActive||cameraCapturing||$('cameraTake').disabled)return;
-  const ticket=cameraEpoch;cameraCapturing=true;syncCameraReady();$('cameraNative').disabled=true;
+  const ticket=cameraEpoch;cameraCapturing=true;syncCameraReady();
   const canvas=document.createElement('canvas');
   try{
     canvas.width=cameraVideo.videoWidth;canvas.height=cameraVideo.videoHeight;
@@ -1897,20 +1905,20 @@ async function captureLiveCamera(){
     const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.95));
     if(!cameraActive||ticket!==cameraEpoch)return;
     if(!blob)throw Error('empty photo');
-    stopLiveCamera();await scan(blob);
+    debug('CAM-CAPTURE',{width:canvas.width,height:canvas.height,bytes:blob.size||0});stopLiveCamera();await scan(blob);
   }catch(e){
-    if(cameraActive&&ticket===cameraEpoch){cameraCapturing=false;$('cameraNative').disabled=false;syncCameraReady();$('cameraStatus').textContent='拍攝失敗，請重新拍攝或使用系統拍照。';}
-    console.warn('Camera capture failed',e?.name);
+    if(cameraActive&&ticket===cameraEpoch){cameraCapturing=false;syncCameraReady();$('cameraStatus').textContent='拍攝失敗，請重新拍攝，或取消後從相簿選圖。';}
+    debug('CAM-CAPTURE-FAIL',{error:e?.name||'Error'});console.warn('Camera capture failed',e?.name);
   }finally{canvas.width=1;canvas.height=1;}
 }
 $('cameraOpen').onclick=openLiveCamera;
 $('cameraTake').onclick=captureLiveCamera;
-$('cameraCancel').onclick=stopLiveCamera;
-$('cameraNative').onclick=()=>{stopLiveCamera();$('camera').click();};
+$('cameraCancel').onclick=()=>{debug('CAM-CANCEL');stopLiveCamera();};
+
 window.addEventListener('pagehide',stopLiveCamera);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopLiveCamera();});
 
-for(const id of ['camera','album']) $(id).onchange=e=>{const file=e.target.files?.[0];e.target.value='';if(file)scan(file);};
+$('album').onchange=e=>{const file=e.target.files?.[0];e.target.value='';if(file)scan(file);};
 $('samplePhoto').onclick=async()=>{try{const response=await fetch('example.png');if(!response.ok)throw Error();await scan(await response.blob());}catch{$('ocrStatus').textContent='無法載入範例照片。';}};
 function drawCompare(){
   $('slots').replaceChildren();$('diff').replaceChildren();
@@ -2072,7 +2080,7 @@ function restoreCheckpoint(){
     $(compareScanMode()?'compareWorkspaceHost':'mealWorkspaceHost').append($('scanWorkspace'));
     $('draft').value=safe(s.inlineDraft);
   }
-  updateMealScanMode();drawCompare();page(s.page);
+  updateMealScanMode();drawCompare();page(s.page);debug('SESSION-RESTORE',{interrupted:s.phase||'none'});
   $('ocrStatus').textContent=s.phase?'上次照片載入或辨識可能中斷，請重新選取照片；已保留的文字可繼續核對。':'已恢復上次文字；若要再次辨識，請重新選取照片。';
   if(s.page!=='home'||s.phase||s.draft||s.inlineDraft||slots.A||slots.B||s.meal?.ingredient||s.meal?.nutritionRaw){
     $('recoveryNotice').hidden=false;$('recoveryText').textContent='網頁已重新載入，已嘗試恢復本分頁的文字與進度。照片需重新選取；營養數值須再次確認。';
@@ -2081,6 +2089,7 @@ function restoreCheckpoint(){
 }
 $('clearRecovery').onclick=()=>{
   if(working||!window.confirm('清除本分頁的掃描文字、比較與營養評估資料？個人警示庫不受影響。'))return;
+  window.LabelDebug?.clear();
   closeMealScan();clearImage();$('draft').value='';invalidate();slots.A='';slots.B='';Meal.resetSession();drawCompare();
   $('ocrStatus').textContent='請拍照或從相簿選圖。';$('analysisStatus').textContent='請先辨識或輸入標示文字。';
   $('recoveryNotice').hidden=true;try{sessionStorage.removeItem(recoveryKey);}catch{}page('home');
@@ -2095,4 +2104,4 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)checkpoint(
 drawCompare();prefUI();updateMealScanMode();
 if(!restoreCheckpoint())page('home');
 sessionReady=true;checkpoint();
-loadData().catch(()=>{$('analysisStatus').textContent='資料檔未能載入，請從網站網址開啟或重新整理。';});
+loadData().catch(e=>{debug('DATA-FAIL',{error:e?.name||'Error'});$('analysisStatus').textContent='資料檔未能載入，請從網站網址開啟或重新整理。';});
