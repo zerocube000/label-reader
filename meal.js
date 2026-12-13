@@ -80,12 +80,17 @@ const Meal=(()=>{
    target.append(el('h2','食品綜合評估'),el('p','本次食用量：'+amount+' '+(basis==='g'?'公克':'毫升')+'。分級只表示糖、鈉、飽和脂肪的濃度，不是健康總分。','hint'),el('p','分級依據：'+FoodAssessment.gradingName+'；僅作教育參考，非正式法規合規判定。','hint'));
    if((category==='drink'&&basis!=='ml')||(category!=='drink'&&basis!=='g'))target.append(el('p','食品類型與標示單位不適合直接套用該類含量門檻，僅顯示數值。','meal-warning'));
    const canGrade=(category==='drink'&&basis==='ml')||(category!=='drink'&&basis==='g');
+   const unit=basis==='g'?'公克':'毫升', categoryLabel=$('mealCategory').selectedOptions?.[0]?.textContent||category;
+   const exportLines=['讀配料｜營養評估','食品類型：'+categoryLabel,'本次食用量：'+amount+' '+unit,'分級依據：'+FoodAssessment.gradingName+'（教育參考，非正式法規合規判定）','', '營養素｜每100'+unit+'｜本次攝取｜含量分級'];
+   if(!canGrade)exportLines.push('食品類型與標示單位不符，僅顯示數值。');
+   const valueText=(v,u)=>v===null?'未提供':fmt(v)+' '+u;
    const tw=el('div',undefined,'meal-table-wrap'),table=el('table',undefined,'meal-table'),head=el('thead'),tr=el('tr');
    for(const x of ['項目','每100'+(basis==='g'?'公克':'毫升'),'本次攝取','含量分級'])tr.append(el('th',x));head.append(tr);table.append(head);
    const body=el('tbody');let high=[];
    for(const [k,name,u] of NutritionLabel.fields){
      const c=NutritionLabel.concentration(verified,k,basis),i=NutritionLabel.intake(verified,k,amount,basis),level=canGrade?FoodAssessment.level(k,c.value,basis):null;
      if(level==='high')high.push(name);
+     exportLines.push(name+'｜'+valueText(c.value,u)+(c.derived?'*':'')+'｜'+valueText(i,u)+'｜'+(level?({low:'低',medium:'中',high:'高'})[level]:'未分級'));
      const r=el('tr');r.append(el('th',name+'（'+u+'）'),el('td',fmt(c.value)+(c.derived?'*':'')),el('td',fmt(i)));
      const td=el('td',level?({low:'低',medium:'中',high:'高'})[level]:'—',level?'meal-level '+level:'');if(!level)td.title=!FoodAssessment.thresholds[basis]?.[k]?'臺灣草案未對此項設定紅黃綠門檻':!canGrade?'食品類型與標示單位不符':'缺少有效數值';r.append(td);body.append(r);
    }
@@ -101,12 +106,17 @@ const Meal=(()=>{
    guideTable.append(guideBody);const guideWrap=el('div',undefined,'meal-table-wrap');guideWrap.append(guideTable);
    guide.append(el('p','每100'+(basis==='g'?'公克（固體、半固體）':'毫升（液體）')+'的含量門檻。','hint'),guideWrap,anchor('食藥署官方分級圖表',FoodAssessment.sources.thresholdTable));target.append(guide);
    if(high.length)target.append(el('p','較高濃度項目：'+high.join('、')+'。可依食用量與同類產品比較。','meal-warning'));
+   exportLines.push('* 依每份量換算。未提供不視為零。只對糖、鈉、飽和脂肪分級，總糖不等於添加糖。');
+   if(high.length)exportLines.push('較高濃度項目：'+high.join('、')+'。可依食用量與同類產品比較。');
+   exportLines.push('','本次攝取占每日參考值');
    target.append(el('h3','本次攝取占每日參考值'));
    for(const [k,name,u] of NutritionLabel.fields){
      const ref=FoodAssessment.refs[k],value=NutritionLabel.intake(verified,k,amount,basis);if(!ref||value===null)continue;
-     const pct=value/ref*100,r=el('div',undefined,'meal-reference'),bar=el('progress');bar.max=100;bar.value=Math.min(100,pct);r.append(el('span',name+' '+fmt(pct)+'%（參考值 '+ref+' '+u+'）'),bar);target.append(r);
+     const pct=value/ref*100;exportLines.push(name+'：'+fmt(pct)+'%（參考值 '+ref+' '+u+'）');
+     const r=el('div',undefined,'meal-reference'),bar=el('progress');bar.max=100;bar.value=Math.min(100,pct);r.append(el('span',name+' '+fmt(pct)+'%（參考值 '+ref+' '+u+'）'),bar);target.append(r);
    }
    target.append(el('p','依臺灣《包裝食品營養標示應遵行事項》一般每日參考值（4歲以上），不等於個人營養目標。總糖及反式脂肪未列法定每日參考值，因此不計算其百分比；草案圖示的糖60公克基準不當作正式每日參考值。','hint'));
+   exportLines.push('臺灣一般每日參考值（4歲以上），非個人營養目標；總糖及反式脂肪無法定每日參考值。','','已核對成分表與包裝警語',ingredient);
    const idx=ctx.index(),parsed=Labels.compareDetailed(ingredient,ingredient,idx).left;
    const official=new Map();
    for(const [alias,rows] of idx){for(const row of rows){const name=row['中文品名'];if(!name)continue;const key=Labels.additiveKey(name);if(!official.has(key))official.set(key,new Set());official.get(key).add(row);}}
@@ -116,9 +126,11 @@ const Meal=(()=>{
      (item.modes.has('詞庫斷詞（請核對分隔）')?inferred:matched).push({item,rows});
    }
    target.append(el('h3','配料與添加物'),el('p','直接比對到 '+matched.length+' 種添加物名稱；詞庫推定 '+inferred.length+' 種。此為名稱統計，不是風險分數。','hint'));
+   exportLines.push('','配料與添加物','完整比對：'+matched.length+' 種；詞庫推定：'+inferred.length+' 種（不是風險分數）');
    for(const {item,rows} of [...matched,...inferred]){
      const detail=el('details'),categories=[...new Set([...rows].map(r=>r['類別']).filter(Boolean))];
      const isInferred=inferred.some(x=>x.item===item);
+     exportLines.push(item.name+(isInferred?'（斷詞待核對）':'')+'｜'+categories.join('、')+'｜原文：'+[...item.sources].join('；'));
      detail.append(el('summary',item.name+(isInferred?'（斷詞待核對）':'')),el('p',categories.join('、')||'依官方資料核對用途'),el('p','原文：'+[...item.sources].join('；'),'hint'));
      const descriptions=ctx.aliases().get(Labels.clean(item.name))||[];
      for(const note of new Set(descriptions.map(r=>r['白話說明']).filter(Boolean)))detail.append(el('p',note));
@@ -127,20 +139,26 @@ const Meal=(()=>{
    }
    const vitaminRefs=Labels.vitaminReferences(Labels.splitIngredientTokens(parsed.section.body),idx);
    if(vitaminRefs.length){target.append(el('h3','維生素類別（化學形式待核對）'));for(const ref of vitaminRefs){const detail=el('details');detail.append(el('summary',ref.name),el('p','原文：'+[...ref.originals].join('；')),el('p','相關品名示例：'+[...ref.examples].join('、')),el('p','不能推定實際化學形式或用途。','hint'));target.append(detail);}}
-   if(parsed.unresolved.length){target.append(el('h3','待核對配料'));for(const item of parsed.unresolved)target.append(el('p',item.text+'｜'+item.reason,'meal-warning'));}
+   if(vitaminRefs.length){exportLines.push('','維生素類別（化學形式待核對）');for(const ref of vitaminRefs)exportLines.push(ref.name+'｜原文：'+[...ref.originals].join('；'));}
+   if(parsed.unresolved.length){exportLines.push('','待核對配料',...parsed.unresolved.map(item=>item.text+'｜'+item.reason));target.append(el('h3','待核對配料'));for(const item of parsed.unresolved)target.append(el('p',item.text+'｜'+item.reason,'meal-warning'));}
+   exportLines.push('','個人警示與包裝原句');
    target.append(el('h3','個人警示與包裝原句'));
    const prefs=ctx.prefs(),rules=ctx.rules(),phrases=Labels.alertPhrases(ingredient);let hits=0;
-   const alert=(name,words,source,rule=null)=>{for(const p of phrases){if(!(rule?Labels.alertRanges(p,rule):Labels.ranges(p,words)).length)continue;hits++;const box=el('div',undefined,'meal-warning');box.append(el('strong',rule?name+' · '+Labels.alertContext(p):name),el('p',p));if(source&&/^https:\/\//i.test(source))box.append(anchor('警示來源',source));target.append(box);}};
+   const alert=(name,words,source,rule=null)=>{for(const p of phrases){if(!(rule?Labels.alertRanges(p,rule):Labels.ranges(p,words)).length)continue;hits++;exportLines.push((rule?name+' · '+Labels.alertContext(p):name)+'｜'+p+(source?'｜來源：'+source:''));const box=el('div',undefined,'meal-warning');box.append(el('strong',rule?name+' · '+Labels.alertContext(p):name),el('p',p));if(source&&/^https:\/\//i.test(source))box.append(anchor('警示來源',source));target.append(box);}};
    for(const word of prefs.words)alert('我的關鍵詞：'+word,[word]);
    for(const r of rules)if(!prefs.disabled.includes(r['名稱']))alert(r['名稱']+'｜'+r['提醒文字'],[],r['來源網址'],r);
-   if(!hits)target.append(el('p','未比對到已啟用的警示，不代表不含過敏原。請核對原包裝。','hint'));
+   if(!hits){exportLines.push('未比對到已啟用的警示，不代表不含過敏原。請核對原包裝。');target.append(el('p','未比對到已啟用的警示，不代表不含過敏原。請核對原包裝。','hint'));}
    target.append(el('h3','營養組成與均衡搭配'),el('p',FoodAssessment.advice[category]||FoodAssessment.advice.other));
    const checked=[...$('mealGroups').querySelectorAll('input:checked')].map(n=>n.value);
    const missing=ctx.foodGroups.filter(x=>!checked.includes(x));
+   exportLines.push('','營養組成與均衡搭配',FoodAssessment.advice[category]||FoodAssessment.advice.other,checked.length?'本餐自行記錄：'+checked.join('、'):'尚未記錄整餐食物類別。');
+   if(missing.length)exportLines.push('尚未勾選：'+missing.join('、')+'。不代表缺乏這些營養素。');
    target.append(el('p',checked.length?'本餐自行記錄：'+checked.join('、')+'。':'尚未記錄整餐食物類別。'));
    if(missing.length)target.append(el('p','尚未勾選：'+missing.join('、')+'。可依整餐或當日實際攝取及份量考量，不代表缺乏這些營養素。','hint'));
    target.append(el('p','不能從單一食品配料表或食物類別數量推定營養均衡程度。','hint'),anchor('國健署我的餐盤','https://www.hpa.gov.tw/Pages/List.aspx?nodeid=3821'));
    target.append(el('h3','使用說明與資料來源'),el('p','本工具為食品標示閱讀及營養教育用途，非醫療、診斷、個人飲食處方或食品安全／法規合規判定。OCR、資料庫及換算均可能出錯；原包裝與官方公告優先。添加物種類不代表風險，實際用量未知。過敏或疾病飲食需求請向專業人員確認。','hint'),anchor('臺灣紅黃綠分級草案（食藥署2026-04-10）',FoodAssessment.sources.grading),el('span','　'),anchor('臺灣食品營養標示規定',FoodAssessment.sources.daily),el('span','　'),anchor('臺灣食品營養宣稱規定（另有適用條件）',FoodAssessment.sources.claims));
+   exportLines.push('','使用說明與資料來源','僅供標示閱讀及營養教育，非醫療、個人飲食處方、食品安全或法規合規判定。OCR、換算與比對可能有誤；添加物種類不代表風險，請核對原包裝。','臺灣紅黃綠分級草案：'+FoodAssessment.sources.grading,'臺灣營養標示：'+FoodAssessment.sources.daily,'臺灣營養宣稱：'+FoodAssessment.sources.claims,'食品添加物法規：https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=L0040084','國健署我的餐盤：https://www.hpa.gov.tw/Pages/List.aspx?nodeid=3821');
+   ctx.appendResultActions(target,exportLines.join('\n'));
  }
  function mount(options){
    ctx=options;

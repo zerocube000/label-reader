@@ -828,16 +828,32 @@ if (candidateRecords.size > 0) {
   shareText='讀配料｜已確認標示\n'+confirmed+'\n\n'+messages.join('\n\n')+'\n\n添加物對照（完整品名／別名）：'+(exactNames.join('、')||'未比對到')+(possibleNames.length?'\n疑似添加物（待核對）：'+possibleNames.join('、'):'')+(vitaminRefs.length?'\n維生素類別（化學形式待核對）：'+vitaminRefs.map(r=>r.name).join('、'):'')+'\n'+law;
 }
 $('confirm').onclick=()=>{if(mealScanKind)return;confirmed=$('draft').value.trim(); if(!confirmed)return; render(); $('result').hidden=false; $('result').scrollIntoView({behavior:'smooth'});};
-async function copy(){
-  try { await navigator.clipboard.writeText(shareText); $('actionStatus').textContent='結果已複製。'; }
-  catch { window.prompt('請複製以下結果',shareText); }
+// Shared result export: no network upload; native sharing runs on a user tap.
+async function copyResultText(text,status){
+  if(!text)return;
+  try{await navigator.clipboard.writeText(text);status.textContent='結果已複製。';}
+  catch{status.textContent='請手動複製以下結果。';window.prompt('請複製以下結果',text);}
 }
-$('copy').onclick=copy;
-$('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navigator.share({text:shareText});}catch(e){if(e.name!=='AbortError') await copy();} };
+async function shareResultText(text,status){
+  if(!text)return;
+  if(!navigator.share)return copyResultText(text,status);
+  try{await navigator.share({text});}
+  catch(e){if(e?.name!=='AbortError')return copyResultText(text,status);}
+}
+function appendResultActions(target,text){
+  const actions=node('div',undefined,'actions'),status=node('p',undefined,'hint');
+  status.setAttribute('role','status');
+  const share=node('button','分享結果'),copy=node('button','複製結果');
+  share.type=copy.type='button';
+  share.onclick=()=>shareResultText(text,status);copy.onclick=()=>copyResultText(text,status);
+  actions.append(share,copy);target.append(actions,status);
+}
+$('copy').onclick=()=>copyResultText(shareText,$('actionStatus'));
+$('share').onclick=()=>shareResultText(shareText,$('actionStatus'));
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
-console.info('讀配料版本：20261213-twnutrition1（PaddleOCR）');
+console.info('讀配料版本：20261213-resultshare1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){
@@ -2072,7 +2088,9 @@ function drawCompare(){
   if(!comparison.left.section.hasHeader||!comparison.right.section.hasHeader||!comparison.left.section.body||!comparison.right.section.body){
     $('diff').append(node('p','至少一個商品沒有可定位的成分表。請核對原文，並在配料前補上「成分：」再加入比較。'));return;
   }
+  const exportLines=['讀配料｜兩包比較','', '商品 A｜成分表',parsed.A.section.body,'','商品 B｜成分表',parsed.B.section.body,''];
   ['兩包都讀到','只在商品 A 讀到','只在商品 B 讀到'].forEach((title,i)=>{
+    exportLines.push(title+'：'+(comparison.groups[i].map(e=>e.name).join('、')||'無'));
     $('diff').append(node('h3',title));
     const chips=node('div',undefined,'chips');
     for(const entry of comparison.groups[i]){
@@ -2093,10 +2111,11 @@ function drawCompare(){
   });
   const inferred=comparison.groups.flat().filter(e=>[e.A,e.B].some(v=>v?.modes.has('詞庫斷詞（請核對分隔）')));
   if(inferred.length){
+    exportLines.push('','詞庫斷詞結果（請核對分隔）');
     const detail=node('details');detail.append(node('summary','詞庫斷詞結果（請核對分隔）'));
     for(const e of inferred){
       const lines=['A','B'].filter(k=>e[k]?.modes.has('詞庫斷詞（請核對分隔）')).map(k=>k+'：'+[...e[k].sources].join('、'));
-      detail.append(node('p',e.name+'｜'+lines.join('；')));
+      detail.append(node('p',e.name+'｜'+lines.join('；')));exportLines.push(e.name+'｜'+lines.join('；'));
     }
     $('diff').append(detail);
   }
@@ -2104,10 +2123,13 @@ function drawCompare(){
     if(!parsed[key].unresolved.length)continue;
     const detail=node('details');detail.open=true;
     detail.append(node('summary','商品 '+key+' 待核對片段（不列入確定比較）'));
-    for(const item of parsed[key].unresolved)detail.append(node('p',item.text+'｜'+item.reason));
+    exportLines.push('','商品 '+key+' 待核對片段（不列入確定比較）');
+    for(const item of parsed[key].unresolved){detail.append(node('p',item.text+'｜'+item.reason));exportLines.push(item.text+'｜'+item.reason);}
     $('diff').append(detail);
   }
   $('diff').append(node('p','僅比較擷取的成分表；同一正式品名及可正規化的名稱合併。詞庫斷詞可能有誤，點選配料回看原文。「只在某包讀到」不代表另一包不含，尤其有待核對或 OCR 缺漏時。','hint'));
+  exportLines.push('','僅比較已擷取的成分表，不包含營養數值及過敏原警語。「只在某包讀到」不代表另一包不含；請核對原包裝及斷詞結果。');
+  appendResultActions($('diff'),exportLines.join('\n'));
 }
 for(const key of ['A','B']) $('set'+key).onclick=()=>{ slots[key]=confirmed; drawCompare(); page('compare'); };
 function updateMealScanMode(){
@@ -2191,7 +2213,7 @@ $('mealScanSave').onclick=()=>{
 };
 $('mealScanCancel').onclick=()=>{if(!working){closeMealScan();$('mealScanIngredient').scrollIntoView({behavior:'smooth'});}};
 $('compareScanCancel').onclick=()=>{if(!working){closeMealScan();$('slots').scrollIntoView({behavior:'smooth'});}};
-Meal.mount({startScan:kind=>openDirectInput(kind,'camera'),cancelScan:closeMealScan,index:()=>index,aliases:()=>aliases,rules:()=>rules,prefs:()=>prefs,ready:()=>dataReady,foodGroups});
+Meal.mount({appendResultActions,startScan:kind=>openDirectInput(kind,'camera'),cancelScan:closeMealScan,index:()=>index,aliases:()=>aliases,rules:()=>rules,prefs:()=>prefs,ready:()=>dataReady,foodGroups});
 for(const [suffix,kind] of [['Ingredient','ingredient'],['Nutrition','nutrition']]){
   $('mealAlbum'+suffix).onclick=()=>openDirectInput(kind,'album');
   $('mealText'+suffix).onclick=()=>openDirectInput(kind,'text');
