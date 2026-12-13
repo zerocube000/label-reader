@@ -77,26 +77,36 @@ const Meal=(()=>{
    const target=$('mealResult');target.hidden=false;target.replaceChildren();
    if(!category||!basis||!$('mealAmount').value||!$('mealAmount').validity.valid||!Number.isFinite(amount)||amount<=0){target.append(el('p','請選擇食品類型、份量單位並輸入大於零的實際食用量。','meal-error'));return;}
    if(![verified.servingUnit,verified.per100Unit].includes(basis)){target.append(el('p','食用量單位和已確認標示不同；不假設密度或互換公克／毫升。','meal-error'));return;}
-   target.append(el('h2','食品綜合評估'),el('p','本次食用量：'+amount+' '+(basis==='g'?'公克':'毫升')+'。分級只表示營養素濃度，不是健康總分。','hint'));
+   target.append(el('h2','食品綜合評估'),el('p','本次食用量：'+amount+' '+(basis==='g'?'公克':'毫升')+'。分級只表示糖、鈉、飽和脂肪的濃度，不是健康總分。','hint'),el('p','分級依據：'+FoodAssessment.gradingName+'；僅作教育參考，非正式法規合規判定。','hint'));
    if((category==='drink'&&basis!=='ml')||(category!=='drink'&&basis!=='g'))target.append(el('p','食品類型與標示單位不適合直接套用該類含量門檻，僅顯示數值。','meal-warning'));
    const canGrade=(category==='drink'&&basis==='ml')||(category!=='drink'&&basis==='g');
    const tw=el('div',undefined,'meal-table-wrap'),table=el('table',undefined,'meal-table'),head=el('thead'),tr=el('tr');
-   for(const x of ['項目','每100'+(basis==='g'?'公克':'毫升'),'本次攝取','含量'])tr.append(el('th',x));head.append(tr);table.append(head);
+   for(const x of ['項目','每100'+(basis==='g'?'公克':'毫升'),'本次攝取','含量分級'])tr.append(el('th',x));head.append(tr);table.append(head);
    const body=el('tbody');let high=[];
    for(const [k,name,u] of NutritionLabel.fields){
      const c=NutritionLabel.concentration(verified,k,basis),i=NutritionLabel.intake(verified,k,amount,basis),level=canGrade?FoodAssessment.level(k,c.value,basis):null;
      if(level==='high')high.push(name);
      const r=el('tr');r.append(el('th',name+'（'+u+'）'),el('td',fmt(c.value)+(c.derived?'*':'')),el('td',fmt(i)));
-     const td=el('td',level?({low:'低',medium:'中',high:'高'})[level]:'—',level?'meal-level '+level:'');r.append(td);body.append(r);
+     const td=el('td',level?({low:'低',medium:'中',high:'高'})[level]:'—',level?'meal-level '+level:'');if(!level)td.title=!FoodAssessment.thresholds[basis]?.[k]?'臺灣草案未對此項設定紅黃綠門檻':!canGrade?'食品類型與標示單位不符':'缺少有效數值';r.append(td);body.append(r);
    }
-   table.append(body);tw.append(table);target.append(tw,el('p','* 依每份量換算；未提供的數值不以0代替。濃度分級參考英國 FOP 營養標示，未採用其大份量額外判定規則。糖為總糖，不代表添加糖。','hint'));
+   table.append(body);tw.append(table);target.append(tw,el('p','* 依每份量換算；未提供的數值不以0代替。紅黃綠分級依每100公克（固體、半固體）或每100毫升（液體）之糖、鈉及飽和脂肪含量，低於低門檻為綠色，達高門檻為紅色，其餘為黃色。總脂肪等其他項目不分級；「—」表示未分級或資料不足。糖為總糖，不代表添加糖。','hint'));
+   const guide=el('details');guide.append(el('summary','查看臺灣紅黃綠分級門檻（草案）'));
+   const guideTable=el('table',undefined,'meal-table'),guideHead=el('thead'),guideRow=el('tr');
+   for(const name of ['營養素','低（綠）','中（黃）','高（紅）'])guideRow.append(el('th',name));
+   guideHead.append(guideRow);guideTable.append(guideHead);const guideBody=el('tbody');
+   for(const [k,name,u] of NutritionLabel.fields){
+     const t=FoodAssessment.thresholds[basis]?.[k];if(!t)continue;
+     const r=el('tr');r.append(el('th',name+'（'+u+'）'),el('td','< '+t[0]),el('td',t[0]+' 至未滿 '+t[1]),el('td','≥ '+t[1]));guideBody.append(r);
+   }
+   guideTable.append(guideBody);const guideWrap=el('div',undefined,'meal-table-wrap');guideWrap.append(guideTable);
+   guide.append(el('p','每100'+(basis==='g'?'公克（固體、半固體）':'毫升（液體）')+'的含量門檻。','hint'),guideWrap,anchor('食藥署官方分級圖表',FoodAssessment.sources.thresholdTable));target.append(guide);
    if(high.length)target.append(el('p','較高濃度項目：'+high.join('、')+'。可依食用量與同類產品比較。','meal-warning'));
    target.append(el('h3','本次攝取占每日參考值'));
    for(const [k,name,u] of NutritionLabel.fields){
      const ref=FoodAssessment.refs[k],value=NutritionLabel.intake(verified,k,amount,basis);if(!ref||value===null)continue;
      const pct=value/ref*100,r=el('div',undefined,'meal-reference'),bar=el('progress');bar.max=100;bar.value=Math.min(100,pct);r.append(el('span',name+' '+fmt(pct)+'%（參考值 '+ref+' '+u+'）'),bar);target.append(r);
    }
-   target.append(el('p','參考一般包裝營養標示每日基準，不等於個人營養目標。','hint'));
+   target.append(el('p','依臺灣《包裝食品營養標示應遵行事項》一般每日參考值（4歲以上），不等於個人營養目標。總糖及反式脂肪未列法定每日參考值，因此不計算其百分比；草案圖示的糖60公克基準不當作正式每日參考值。','hint'));
    const idx=ctx.index(),parsed=Labels.compareDetailed(ingredient,ingredient,idx).left;
    const official=new Map();
    for(const [alias,rows] of idx){for(const row of rows){const name=row['中文品名'];if(!name)continue;const key=Labels.additiveKey(name);if(!official.has(key))official.set(key,new Set());official.get(key).add(row);}}
@@ -130,7 +140,7 @@ const Meal=(()=>{
    target.append(el('p',checked.length?'本餐自行記錄：'+checked.join('、')+'。':'尚未記錄整餐食物類別。'));
    if(missing.length)target.append(el('p','尚未勾選：'+missing.join('、')+'。可依整餐或當日實際攝取及份量考量，不代表缺乏這些營養素。','hint'));
    target.append(el('p','不能從單一食品配料表或食物類別數量推定營養均衡程度。','hint'),anchor('國健署我的餐盤','https://www.hpa.gov.tw/Pages/List.aspx?nodeid=3821'));
-   target.append(el('h3','使用說明與資料來源'),el('p','本工具為食品標示閱讀及營養教育用途，非醫療、診斷、個人飲食處方或食品安全／法規合規判定。OCR、資料庫及換算均可能出錯；原包裝與官方公告優先。添加物種類不代表風險，實際用量未知。過敏或疾病飲食需求請向專業人員確認。','hint'),anchor('英國 FOP 分級依據','https://www.gov.uk/government/publications/front-of-pack-nutrition-labelling-guidance'),el('span','　'),anchor('臺灣食品營養標示規定','https://foodlabel.fda.gov.tw/FdaFrontEndApp/Law/Edit?SystemId=f27b8c5e-35c2-4a86-9b8b-d7cbbef409ab'));
+   target.append(el('h3','使用說明與資料來源'),el('p','本工具為食品標示閱讀及營養教育用途，非醫療、診斷、個人飲食處方或食品安全／法規合規判定。OCR、資料庫及換算均可能出錯；原包裝與官方公告優先。添加物種類不代表風險，實際用量未知。過敏或疾病飲食需求請向專業人員確認。','hint'),anchor('臺灣紅黃綠分級草案（食藥署2026-04-10）',FoodAssessment.sources.grading),el('span','　'),anchor('臺灣食品營養標示規定',FoodAssessment.sources.daily),el('span','　'),anchor('臺灣食品營養宣稱規定（另有適用條件）',FoodAssessment.sources.claims));
  }
  function mount(options){
    ctx=options;
