@@ -177,11 +177,17 @@ const Labels = (() => {
     return /^(?:次黃嘌呤|鳥嘌呤)核苷(?:磷酸二鈉|單磷酸鹽)$/.test(key)?'5-'+key:null;
   }
   // Keep the original excerpt, including the original OCR spelling.
-  const startPattern=/(?:^|[\n。；;·•‧．.，,、])\s*(?:成[ \t]*分|配[ \t]*料|內容物|内容物|原料|ingredients)\s*(?:[（(][^）)\n]{1,30}[）)])?\s*[:：]/i;
+  const startPattern=/(?:^|[\s。；;·•‧．.，,、])(?:[ \t]*)(?:(?:成[ \t]*[分份]|配[ \t]*料|原[ \t]*料)(?:[ \t]*[表欄栏])?|內容物(?:名稱)?|内容物(?:名称)?|ingredients(?:[ \t]+list)?)\s*(?:[（(][^）)\n]{1,30}[）)])?(?:[ \t]*[:：][ \t]*|[ \t]*[＝=][ \t]*|[ \t]*[·•‧．][ \t]*|[ \t]*\n[ \t]*|[ \t]+(?=\S))/i;
   const stopPattern=/過敏原|过敏原|過敏資訊|过敏资讯|本(?:產|产|商)品(?:含|可能|亦|不含|未含|生產|生产)|本品(?:含|可能|不含)|本(?:產|产)線|本(?:廠|厂)|(?:同一|共用)(?:產線|生产线|生產線|設備|设备|廠房)|可能含有|營養標示|营养标示|營養模示|[學堂Y]養標示|營養成分(?:表|標示)|nutrition\s*facts|每\s*(?:一\s*)?份\s*量|本包[裝装]\s*含|每\s*100\s*(?:公克|克|毫升|g\b|ml\b)|(?:^|[\n、，,；;。])\s*(?:熱量|热量|蛋白[質质]|脂肪|飽和脂肪|反式脂肪|碳水化合物|糖|鈉|钠|糖醇|膳食纖維|膳食纤维)\s*[:：]?\s*(?:\d|[<＜])|(?:^|\n)\s*(?:熱量|热量|蛋白[質质]|脂肪|飽和脂肪|反式脂肪|碳水化合物|糖醇|鈉|钠|膳食纖維)\s*(?=\n|$)|請勿吞食|全素可食|苯?酮尿症患者|有效日期|有效期限|保存方法|保存期限|保存條件|消費者服務專線|消費者服務|國內負責廠商|製造商|製造廠|進口商|進口業者|原產地|原产地|淨重|净重|浄重|內容量|品名\s*[:：]|商品名稱\s*[:：]|地址\s*[:：]|電話\s*[:：]|allergens?\s*:|may contain|\bcontains\s*:/im;
   function extractIngredientBody(raw,{allowBare=false}={}) {
     raw=String(raw||'');
-    const start=startPattern.exec(raw);
+    let start=startPattern.exec(raw);
+    // "營養 成分表" is not an ingredients heading.
+    if(start&&/(?:營養|营养)\s*$/.test(raw.slice(0,start.index))){
+      const next=start.index+start[0].length;
+      const later=startPattern.exec(raw.slice(next));
+      start=later?Object.assign(later,{index:later.index+next}):null;
+    }
     if(!start&&!allowBare)return {body:'',hasHeader:false,reason:'找不到成分標題，請在配料前加上「成分：」。'};
     const offset=start?start.index+start[0].length:0;
     const rest=raw.slice(offset), stop=stopPattern.exec(rest);
@@ -202,6 +208,23 @@ const Labels = (() => {
     }
     const tail=raw.slice(offset).trim();if(tail)parts.push(tail);return parts;
   }
+
+  // Only offer an explicitly confirmed missing-heading fallback for plausible ingredient text.
+  // Never silently reinterpret an entire package or a nutrition table.
+  function compareCapture(raw){
+    const text=String(raw||'').trim(),section=extractIngredientBody(text);
+    if(section.hasHeader&&section.body&&splitIngredientTokens(section.body).length)return {status:'ready',raw:text,section};
+    if(section.hasHeader)return {status:'invalid',reason:'成分標題後沒有可收錄的配料文字，請重新裁切或補上配料。'};
+    const proposed='成分：'+text,parsed=extractIngredientBody(proposed),body=parsed.body;
+    if(!body||!splitIngredientTokens(body).length||!/\p{Script=Han}|[a-z]{2}/iu.test(body))return {status:'invalid',reason:'未找到可收錄的配料，請重新裁切成分表或貼上成分文字。'};
+    if(/(?:品名|商品名稱|內容量|淨重|原產地|保存|有效|製造|進口|地址|電話|營養|每份|每100|熱量|蛋白質|脂肪|碳水化合物|膳食纖維|本包裝|nutrition|serving)\s*[:：]?/i.test(body)
+      ||/(?:\d+(?:[.．]\d+)?\s*(?:大卡|千卡|kcal|公克|毫克|毫升|mg\b|g\b|ml\b))/i.test(body)
+      || /(?:過敏原|本產品|本品|含有|可能含|may contain|allergens?)/i.test(body)){
+      return {status:'invalid',reason:'文字可能包含非成分資訊。請只保留配料表，或在真正的配料前補上「成分：」。'};
+    }
+    return {status:'needs-confirmation',raw:proposed,section:parsed};
+  }
+
   // A generic vitamin declaration does not identify its exact chemical form.
   function vitaminReferences(tokens,index){
     const refs=new Map(),available=new Map();
@@ -380,6 +403,6 @@ const Labels = (() => {
     return '包裝文字（請核對）';
   }
 
-  return {csv,clean,pattern,ranges,splitIngredientTokens,vitaminReferences,normalizedAdditiveIndex,missingNucleotideLocant,alertRanges,alertPhrases,alertContext,mergeAlertRanges,ingredients,compare,compareDetailed,extractIngredientBody,additiveKey,commonIngredients,categoryWords,protectedOCRWords};
+  return {csv,clean,pattern,ranges,compareCapture,splitIngredientTokens,vitaminReferences,normalizedAdditiveIndex,missingNucleotideLocant,alertRanges,alertPhrases,alertContext,mergeAlertRanges,ingredients,compare,compareDetailed,extractIngredientBody,additiveKey,commonIngredients,categoryWords,protectedOCRWords};
 })();
 if (typeof module !== 'undefined') module.exports = Labels;

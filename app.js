@@ -837,7 +837,7 @@ $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navi
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
-console.info('讀配料版本：20261213-console1（PaddleOCR）');
+console.info('讀配料版本：20261213-compare-save1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){
@@ -1900,7 +1900,7 @@ if(mealScanKind!=='nutrition') finalText = repairIngredientPunctuation(finalText
 // ===== OCR 文字版面重組結束 =====
     debug(text?'OCR-OK':'OCR-EMPTY',{characters:text?.length||0});
     if(text){
-      $('draft').value=text;$('analysisStatus').textContent=mealScanKind==='nutrition'?'請核對營養項目、欄位、數值、小數點及單位，再收錄。':'請逐字核對原包裝，包含裁切範圍外的過敏原警語，再確認分析。';
+      $('draft').value=text;$('analysisStatus').textContent=mealScanKind==='nutrition'?'請核對營養項目、欄位、數值、小數點及單位，再收錄。':compareScanMode()?'請核對成分表，再按「收錄為商品 '+mealScanKind.slice(-1)+'」。若未讀到成分標題，可於收錄時確認。':'請逐字核對原包裝，包含裁切範圍外的過敏原警語，再確認分析。';
       $('ocrStatus').textContent='辨識完成，請核對文字。若辨識效果不佳，可重拍或重新裁切後再辨識。';
     }else $('ocrStatus').textContent='未讀到文字，原有文字未變更。請調整裁切範圍或重拍。';
   }catch(e){
@@ -2164,15 +2164,26 @@ function closeMealScan(){
 $('mealScanSave').onclick=()=>{
   if(working||!dataReady||!mealScanKind||!$('draft').value.trim())return;
   const kind=mealScanKind,raw=$('draft').value.trim(),comparing=compareScanMode();
-  if(!window.confirm(kind==='nutrition'?'已對照原包裝核對本次文字？營養數值仍須逐項確認。':'已對照原包裝核對完整成分表及文字？'))return;
   if(comparing){
-    const section=Labels.extractIngredientBody(raw);
-    if(!section.hasHeader||!section.body){$('analysisStatus').textContent='找不到成分表，請核對並在配料前補上「成分：」。';return;}
-    slots[kind.slice(-1)]=raw;
-    closeMealScan();drawCompare();
+    const capture=Labels.compareCapture(raw);
+    if(capture.status==='invalid'){
+      $('analysisStatus').textContent=capture.reason;
+      debug('COMPARE-SAVE-BLOCK',{reason:'ingredient-section',hasHeader:Labels.extractIngredientBody(raw).hasHeader,characters:raw.length});
+      $('draft').focus({preventScroll:true});
+      return;
+    }
+    const question=capture.status==='needs-confirmation'
+      ?'未辨識到成分標題。請確認目前文字的開頭確實是配料表（不是營養標示或品名），並已核對原包裝。按確定後將補上「成分：」以利比較。'
+      :'已對照原包裝核對完整成分表及文字？';
+    if(!window.confirm(question)){debug('COMPARE-SAVE-CANCEL');return;}
+    const key=kind.slice(-1);
+    slots[key]=capture.raw;
+    debug('COMPARE-SAVE-OK',{hasHeader:capture.status==='ready',characters:capture.section.body.length,tokens:Labels.splitIngredientTokens(capture.section.body).length});
+    closeMealScan();drawCompare();checkpoint();
     $(slots.A&&slots.B?'diff':'slots').scrollIntoView({behavior:'smooth',block:'start'});
     return;
   }
+  if(!window.confirm(kind==='nutrition'?'已對照原包裝核對本次文字？營養數值仍須逐項確認。':'已對照原包裝核對完整成分表及文字？'))return;
   const error=Meal.accept(kind,raw);
   if(error){$('analysisStatus').textContent=error;return;}
   closeMealScan();
