@@ -837,7 +837,7 @@ $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navi
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
-console.info('讀配料版本：20261213-namefix1（PaddleOCR）');
+console.info('讀配料版本：20261213-console1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){
@@ -1904,7 +1904,7 @@ if(mealScanKind!=='nutrition') finalText = repairIngredientPunctuation(finalText
       $('ocrStatus').textContent='辨識完成，請核對文字。若辨識效果不佳，可重拍或重新裁切後再辨識。';
     }else $('ocrStatus').textContent='未讀到文字，原有文字未變更。請調整裁切範圍或重拍。';
   }catch(e){
-    $('ocrStatus').textContent=phase==='load'?'辨識資源初始化失敗，請換網路或重新整理後重試；也可直接貼上文字。請展開頁尾除錯資訊。':phase==='prepare'?'照片前處理失敗，請重新選取照片或縮小裁切範圍。':'辨識失敗，請重試、調整範圍或貼上文字。原有文字未變更。';
+    $('ocrStatus').textContent=phase==='load'?'辨識資源初始化失敗，請換網路或重新整理後重試；也可直接貼上文字。':phase==='prepare'?'照片前處理失敗，請重新選取照片或縮小裁切範圍。':'辨識失敗，請重試、調整範圍或貼上文字。原有文字未變更。';
     debug(phase==='load'?'OCR-LOAD-FAIL':phase==='prepare'?'OCR-PREPARE-FAIL':'OCR-PREDICT-FAIL',phase==='load'?ocrFailureDetail(e):{error:e?.name||'Error'});
     console.error('PaddleOCR '+phase,e);
     if(phase==='predict')await releasePaddle();
