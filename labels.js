@@ -102,6 +102,29 @@ const Labels = (() => {
     '紅椒色素'
   ];
   commonIngredients.push('水','飲用水','鹽','糖','雞蛋','全蛋','蛋白','牛奶','可可','咖啡','茶葉','檸檬汁','果汁','米','糙米','燕麥','雞肉','豬肉','牛肉','魚肉','芝麻','花生','杏仁','葡萄乾');
+
+  // Explicit whole-name aliases; never remove food processing qualifiers globally.
+  const ordinaryAliasGroups=[
+    ['棕櫚油','棕油','食用棕櫚油','食用棕油','palm oil'],
+    ['棕櫚核油','棕櫚仁油','食用棕櫚核油','食用棕櫚仁油','palm kernel oil'],
+    ['軟質棕油','軟質棕櫚油','食用軟質棕油','食用軟質棕櫚油','palm olein'],
+    ['大豆油','黃豆油','食用大豆油','食用黃豆油','soybean oil'],
+    ['葵花油','葵花籽油','葵花子油','食用葵花油','食用葵花籽油','sunflower oil'],
+    ['芥花油','食用芥花油','canola oil'],
+    ['椰子油','食用椰子油','coconut oil'],
+    ['橄欖油','食用橄欖油','olive oil'],
+    ['玉米油','食用玉米油','corn oil'],
+    ['花生油','食用花生油','peanut oil'],
+    ['芝麻油','食用芝麻油','sesame oil'],
+    ['米糠油','食用米糠油','rice bran oil'],
+    ['植物油','食用植物油','vegetable oil'],
+    ['食鹽','食用鹽','salt'],
+    ['砂糖','白砂糖','食用砂糖'],
+    ['酵母抽出物','酵母萃取物','酵母提取物','yeast extract']
+  ];
+  const distinctOils=['氫化棕櫚油','部分氫化棕櫚油','精製棕櫚油','分提棕櫚油','硬質棕櫚油','氫化棕櫚核油','部分氫化植物油','氫化植物油','調合油','食用油','植物性油脂','初榨橄欖油','特級初榨橄欖油','高油酸葵花油'];
+  commonIngredients.push(...new Set([...ordinaryAliasGroups.flat(),...distinctOils]));
+
   const categoryWords = new Set([
     '甜味劑',
     '抗氧化劑',
@@ -133,11 +156,25 @@ const Labels = (() => {
   '二氧化'
 
 ];
+  // Normalize formatting, not chemical identity.
   function additiveKey(value) {
-    return clean(value).replace(/[’‘′＇]/g,"'").replace(/[‐‑‒–—−]/g,'-')
-      .replace(/(^|[^a-z])([dl])-?(?=\p{Script=Han})/gu,'$1$2-')
-      .replace(/5'?-?(?=[鳥次])/g,'5-')
+    return clean(value).replace(/[’‘′＇‵\x60]/g,"'").replace(/[‐‑‒–—−]/g,'-')
+      .replace(/(^|[^a-z])(dl|d|l)\s*-?\s*(?=\p{Script=Han})/gu,'$1$2-')
+      .replace(/5[\s'´\u0301.\-·•‧]*(?=(?:次黃嘌呤|鳥嘌呤)核苷)/gu,'5-')
       .replace(/(?<=[\p{Script=Han}])\s+(?=[\p{Script=Han}])/gu,'');
+  }
+  function normalizedAdditiveIndex(index){
+    const result=new Map();
+    for(const [alias,rows] of index){
+      const key=additiveKey(alias);if(!key)continue;
+      if(!result.has(key))result.set(key,new Set());
+      for(const row of rows)result.get(key).add(row);
+    }
+    return result;
+  }
+  function missingNucleotideLocant(token){
+    const key=additiveKey(token);
+    return /^(?:次黃嘌呤|鳥嘌呤)核苷(?:磷酸二鈉|單磷酸鹽)$/.test(key)?'5-'+key:null;
   }
   // Keep the original excerpt, including the original OCR spelling.
   const startPattern=/(?:^|[\n。；;·•‧．.，,、])\s*(?:成[ \t]*分|配[ \t]*料|內容物|内容物|原料|ingredients)\s*(?:[（(][^）)\n]{1,30}[）)])?\s*[:：]/i;
@@ -154,7 +191,16 @@ const Labels = (() => {
   }
   // ASCII periods from OCR can separate ingredients; preserve decimal points.
   function splitIngredientTokens(body){
-    return String(body||'').split(/[、，,；;。．·•‧()（）【】\[\]：:\n]+|(?<!\d)\.|\.(?!\d)/u).map(s=>s.trim()).filter(Boolean);
+    const raw=String(body||''),parts=[];let offset=0;
+    // Protect OCR punctuation immediately before a known nucleotide name.
+    const prefixes=[...raw.matchAll(/[5５][\s'’‘′＇‵\x60´\u0301.\-‐‑‒–—−．·•‧]*(?=(?:次\s*黃\s*嘌\s*呤|鳥\s*嘌\s*呤)\s*核\s*苷)/gu)]
+      .map(m=>[m.index,m.index+m[0].length]);
+    for(const m of raw.matchAll(/[、，,；;。．·•‧()（）【】\[\]：:\n]+|(?<!\d)\.|\.(?!\d)/gu)){
+      const end=m.index+m[0].length;
+      if(prefixes.some(([a,b])=>m.index>=a&&end<=b))continue;
+      const token=raw.slice(offset,m.index).trim();if(token)parts.push(token);offset=end;
+    }
+    const tail=raw.slice(offset).trim();if(tail)parts.push(tail);return parts;
   }
   // A generic vitamin declaration does not identify its exact chemical form.
   function vitaminReferences(tokens,index){
@@ -197,6 +243,7 @@ const Labels = (() => {
     for(const [alias,rows] of index||[])for(const row of rows){
       if(row['中文品名'])add(alias,row['中文品名'],'official');
     }
+    for(const group of ordinaryAliasGroups)for(const word of group)if(!dict.has(additiveKey(word)))add(word,group[0],'ordinary');
     for(const word of commonIngredients)if(!dict.has(additiveKey(word)))add(word,word,'ordinary');
     for(const word of categoryWords)if(!dict.has(additiveKey(word)))add(word,word,'category');
     for(const word of protectedOCRWords)if(!dict.has(additiveKey(word)))add(word,word,'uncertain');
@@ -251,6 +298,7 @@ const Labels = (() => {
       if(!key)continue;
       const exact=dict.get(key);
       if(exact){addEntry(exact,token,token,'完整名稱／符號正規化');continue;}
+      if(missingNucleotideLocant(token)){addUnresolved(token,'核苷酸名稱缺少 5 位號，請核對原包裝，未納入確定比較');continue;}
       const parts=segment(key);
       if(parts&&parts.length>1){
         // A unique full segmentation may include a protected fragment; report that fragment
@@ -332,6 +380,6 @@ const Labels = (() => {
     return '包裝文字（請核對）';
   }
 
-  return {csv,clean,pattern,ranges,splitIngredientTokens,vitaminReferences,alertRanges,alertPhrases,alertContext,mergeAlertRanges,ingredients,compare,compareDetailed,extractIngredientBody,additiveKey,commonIngredients,categoryWords,protectedOCRWords};
+  return {csv,clean,pattern,ranges,splitIngredientTokens,vitaminReferences,normalizedAdditiveIndex,missingNucleotideLocant,alertRanges,alertPhrases,alertContext,mergeAlertRanges,ingredients,compare,compareDetailed,extractIngredientBody,additiveKey,commonIngredients,categoryWords,protectedOCRWords};
 })();
 if (typeof module !== 'undefined') module.exports = Labels;

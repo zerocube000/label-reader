@@ -162,9 +162,7 @@ const ingredientSection =
 
 const cleanedBody = ingredientSection.body
 
-  // OCR 常將句點或頓號辨識為圓點
-  .replace(/[·•‧]/g, '、')
-
+  // Shared tokenizer preserves internal chemical punctuation.
   .trim();
 
 const tokens = Labels.splitIngredientTokens(cleanedBody);
@@ -175,10 +173,14 @@ if(!ingredientSection.body){report.append(node('p','尚未擷取到成分表：'
 // 4. 第一階段：原本的完整詞彙比對
 
 const unmatchedTokens = [];
+const normalizedIndex=Labels.normalizedAdditiveIndex(index);
 
 for (const token of tokens) {
 
-  const matched = index.get(Labels.clean(token));
+  const direct=index.get(Labels.clean(token));
+  const normalized=normalizedIndex.get(additiveKey(token));
+  const uniqueNormalized=normalized&&new Set([...normalized].map(r=>additiveKey(r['中文品名']))).size===1?normalized:null;
+  const matched=direct||uniqueNormalized;
 
   if (matched && matched.size) {
 
@@ -312,6 +314,17 @@ if (ingredientSection.hasHeader) {
   }
 }
 
+// Missing the locant digit is a candidate, not a confirmed chemical name.
+for(const token of unmatchedTokens){
+  const key=Labels.missingNucleotideLocant(token);if(!key)continue;
+  for(const row of normalizedIndex.get(key)||[]){
+    if(records.has(row))continue;
+    const name=row['中文品名'];
+    if(!candidateRecords.has(name))candidateRecords.set(name,{name,aliases:new Set(),originals:new Set(),reasons:new Set()});
+    const entry=candidateRecords.get(name);entry.aliases.add(name);entry.originals.add(token);
+    if(!entry.reasons)entry.reasons=new Set();entry.reasons.add('OCR 可能遺失 5 位號，請核對原包裝');
+  }
+}
 // ===== OCR 缺字候選比對開始 =====
 
 // 1. 計算單字編輯差異
@@ -824,7 +837,7 @@ $('share').onclick=async()=>{ if(!navigator.share) return copy(); try{await navi
 let imageURL='', crop={x:0,y:0,w:1,h:1}, drag=null;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const preview=$('cropPreview');
-console.info('讀配料版本：20261213-retake1（PaddleOCR）');
+console.info('讀配料版本：20261213-namefix1（PaddleOCR）');
 const minimum=.025;
 let paddlePromise=null;
 function setScanBusy(busy){
@@ -1498,9 +1511,9 @@ function repairIngredientPunctuation(raw) {
     // 相容 OCR 遺失 D-、L- 連字號的情況
     // 不修改輸出的物質名稱
 
-    if (/^[dl]-/.test(word)) {
+    if (/^(?:dl|d|l)-/.test(word)) {
       dictionary.add(
-        word.replace(/^([dl])-/, '$1')
+        word.replace(/^(dl|d|l)-/, '$1')
       );
     }
 
@@ -1515,6 +1528,7 @@ function repairIngredientPunctuation(raw) {
       dictionary.add(
         word.replace(/^5'?-?/, '5-')
       );
+      dictionary.add(word.replace(/^5'?-?/, "5'-"));
     }
   }
 
@@ -1762,7 +1776,7 @@ for (const word of protectedOCRWords) {
   // 10. 尋找配料區塊的起點
 
   const start =
-    /(?:^|\n)\s*(?:成分|配料|內容物|内容物|ingredients)\s*(?:[（(][^）)\n]{1,30}[）)])?\s*[:：]/i
+    /(?:^|[\n。；;·•‧．.，,、])\s*(?:成分|配料|內容物|内容物|原料|ingredients)\s*(?:[（(][^）)\n]{1,30}[）)])?\s*[:：]/i
       .exec(raw);
 
   // 未找到明確配料標題時，不自動斷詞
@@ -2072,6 +2086,7 @@ function drawCompare(){
         $('slot'+(i===2?'B':'A')).focus();
       };
       if([entry.A,entry.B].some(e=>e?.modes.has('詞庫斷詞（請核對分隔）')))btn.title='詞庫斷詞結果，請核對原始標示';
+      else if([entry.A,entry.B].some(e=>e&&[...e.sources].some(s=>Labels.clean(s)!==Labels.clean(entry.name))))btn.title='名稱已正規化或使用詞庫別名；點選回看原文';
       chips.append(btn);
     }
     if(!comparison.groups[i].length)chips.textContent='無';$('diff').append(chips);
